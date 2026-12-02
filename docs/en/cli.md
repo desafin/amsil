@@ -35,3 +35,5 @@ amsil photos out                # a whole folder (subfolders included)
 | `--capture-no-auto-stop` | Keep iterating even when overshoot appears |
 
 Masks can only be made in the window.
+
+[← Guide](index.md)
