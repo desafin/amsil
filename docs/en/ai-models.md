@@ -36,7 +36,7 @@ All four AI features use **models that other people made and published, as they 
 - **Made by**: OpenAI. Repository <https://github.com/openai/CLIP>, paper <https://arxiv.org/abs/2103.00020>
 - **Licence**: MIT.
 - **Downloaded from**: a pinned commit of [`Xenova/clip-vit-base-patch32`](https://huggingface.co/Xenova/clip-vit-base-patch32) on Hugging Face. This is OpenAI's model converted to ONNX; only its image encoder (the half-precision version) is used.
-- **What Amsil does with it**: compares the photo with sentences such as "a photo of food" to guess whether it shows food, a portrait, a landscape, a night scene, architecture or something else. The sentence side was computed in advance and is stored in the repository ([`assets/clip/categories.txt`](../../assets/clip/categories.txt), made with [`scripts/clip-text-embeddings.py`](../../scripts/clip-text-embeddings.py)). Runs on the CPU (0.02 s per photo).
+- **What Amsil does with it**: compares the photo with sentences such as "a photo of food" to guess whether it shows food, a portrait, a landscape, a night scene, architecture or something else. The sentence side was computed in advance and is stored in the repository ([`assets/clip/categories.txt`](https://github.com/desafin/amsil/blob/main/assets/clip/categories.txt), made with [`scripts/clip-text-embeddings.py`](https://github.com/desafin/amsil/blob/main/scripts/clip-text-embeddings.py)). Runs on the CPU (0.02 s per photo).
 
 ### Skin retouch: MediaPipe selfie multiclass 256×256
 
@@ -44,3 +44,5 @@ All four AI features use **models that other people made and published, as they 
 - **Licence**: Apache-2.0.
 - **Downloaded from**: a pinned commit of [`senty-au/selfie_multiclass_256x256-ONNX`](https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX) on Hugging Face. This is Google's model (TFLite) converted to ONNX by a third party, so it was compared on 25 photos against the original Google distributes and confirmed to give the same results.
 - **What Amsil does with it**: only finds where the skin (face and body) is. The retouch itself is done with blurs, not a neural network. Runs on the CPU (0.03 s).
+
+[← Guide](index.md)

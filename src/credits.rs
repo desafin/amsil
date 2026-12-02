@@ -136,12 +136,18 @@ mod tests {
     }
 
     #[test]
-    fn the_readme_gives_the_same_sources_as_the_program() {
+    fn the_docs_give_the_same_sources_as_the_program() {
         // So the screen and the docs never say different things, the sources shown on screen must
-        // appear verbatim in the README too. Both the Korean and the English README.
+        // appear verbatim in the AI models page too, in Korean and in English.
         let readmes = [
-            ("README.md", include_str!("../README.md")),
-            ("README.en.md", include_str!("../README.en.md")),
+            (
+                "docs/ko/ai-models.md",
+                include_str!("../docs/ko/ai-models.md"),
+            ),
+            (
+                "docs/en/ai-models.md",
+                include_str!("../docs/en/ai-models.md"),
+            ),
         ];
         for (file, readme) in readmes {
             for credit in ALL {

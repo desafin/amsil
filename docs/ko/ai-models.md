@@ -36,7 +36,7 @@ AI 기능 네 가지는 모두 **다른 사람들이 만들어 공개한 모델�
 - **만든 곳**: OpenAI. 저장소 <https://github.com/openai/CLIP>, 논문 <https://arxiv.org/abs/2103.00020>
 - **라이선스**: MIT.
 - **받는 곳**: Hugging Face [`Xenova/clip-vit-base-patch32`](https://huggingface.co/Xenova/clip-vit-base-patch32)의 고정된 커밋. OpenAI의 모델을 ONNX로 바꾼 것이고, 그 가운데 이미지 인코더(반정밀도판)만 쓴다.
-- **암실에서 하는 일**: 사진을 "a photo of food" 같은 문장들과 견주어 음식, 인물, 풍경, 야경, 건축, 기타 가운데 무엇인지 가늠한다. 문장 쪽의 계산 결과는 미리 구해 저장소에 넣어 두었다 ([`assets/clip/categories.txt`](../../assets/clip/categories.txt), 만드는 방법은 [`scripts/clip-text-embeddings.py`](../../scripts/clip-text-embeddings.py)). CPU로 돌린다 (장당 0.02초).
+- **암실에서 하는 일**: 사진을 "a photo of food" 같은 문장들과 견주어 음식, 인물, 풍경, 야경, 건축, 기타 가운데 무엇인지 가늠한다. 문장 쪽의 계산 결과는 미리 구해 저장소에 넣어 두었다 ([`assets/clip/categories.txt`](https://github.com/desafin/amsil/blob/main/assets/clip/categories.txt), 만드는 방법은 [`scripts/clip-text-embeddings.py`](https://github.com/desafin/amsil/blob/main/scripts/clip-text-embeddings.py)). CPU로 돌린다 (장당 0.02초).
 
 ### 피부 보정: MediaPipe selfie multiclass 256×256
 
@@ -44,3 +44,5 @@ AI 기능 네 가지는 모두 **다른 사람들이 만들어 공개한 모델�
 - **라이선스**: Apache-2.0.
 - **받는 곳**: Hugging Face [`senty-au/selfie_multiclass_256x256-ONNX`](https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX)의 고정된 커밋. Google의 모델(TFLite)을 다른 사람이 ONNX로 바꾼 것이라, Google이 배포하는 원본과 같은 결과를 내는지 사진 25장으로 직접 견줘 확인했다.
 - **암실에서 하는 일**: 사진에서 피부(얼굴과 몸)가 어디인지 찾는 데만 쓴다. 보정 자체는 신경망이 아니라 흐림 계산으로 한다. CPU로 돌린다 (0.03초).
+
+[← 사용 안내](index.md)

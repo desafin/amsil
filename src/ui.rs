@@ -44,6 +44,8 @@ pub struct View {
     show_backend_help: bool,
     /// Whether the "AI features and sources" window is open.
     show_ai_info: bool,
+    /// Whether the Help window is open.
+    show_help: bool,
     /// The quality slider value while it is being dragged.
     quality: Option<u8>,
     /// The window title set last.
@@ -86,12 +88,16 @@ pub fn draw(ui: &mut egui::Ui, app: &App, view: &mut View, env: &mut dyn Env) ->
     if ui.input(|input| input.key_pressed(Key::F12)) {
         env.screenshot(ui.ctx());
     }
+    if ui.input(|input| input.key_pressed(Key::F1)) {
+        view.show_help = !view.show_help;
+    }
     match &app.open {
         None => {
             // Drop what belongs to the project (textures, zoom state), but keep open windows as
             // they are.
             *view = View {
                 show_ai_info: view.show_ai_info,
+                show_help: view.show_help,
                 ..View::default()
             };
             start_screen(ui, app, view, env, &mut actions);
@@ -101,6 +107,7 @@ pub fn draw(ui: &mut egui::Ui, app: &App, view: &mut View, env: &mut dyn Env) ->
                 *view = View {
                     project: Some(open.path.clone()),
                     show_ai_info: view.show_ai_info,
+                    show_help: view.show_help,
                     ..View::default()
                 };
             }
@@ -109,6 +116,9 @@ pub fn draw(ui: &mut egui::Ui, app: &App, view: &mut View, env: &mut dyn Env) ->
     }
     if view.show_ai_info {
         ai_info(ui.ctx(), app, view);
+    }
+    if view.show_help {
+        help(ui.ctx(), view);
     }
     actions
 }
@@ -177,6 +187,125 @@ fn ai_info_button(ui: &mut egui::Ui, view: &mut View) {
     {
         view.show_ai_info = true;
     }
+}
+
+/// Keyboard and mouse controls listed in the Help window: (key, what it does), each as
+/// (Korean, English). The shortcut tables in `docs/{ko,en}/getting-started.md` list the same keys
+/// in the same order; a test keeps them in step.
+const SHORTCUTS: &[((&str, &str), (&str, &str))] = &[
+    (("F1", "F1"), ("도움말 열기", "Open help")),
+    (
+        ("F12", "F12"),
+        ("창을 그림으로 저장", "Save the window as an image"),
+    ),
+    (
+        ("↑ / ↓", "↑ / ↓"),
+        ("앞뒤 사진으로 가기", "Previous / next photo"),
+    ),
+    (
+        ("Ctrl+A", "Ctrl+A"),
+        ("사진 전체 선택", "Select all photos"),
+    ),
+    (
+        ("Ctrl/Shift+클릭", "Ctrl/Shift+click"),
+        ("사진을 선택에 더하기", "Add a photo to the selection"),
+    ),
+    (("휠", "Wheel"), ("미리보기 확대·축소", "Zoom the preview")),
+    (("끌기", "Drag"), ("미리보기 옮기기", "Pan the preview")),
+    (
+        ("두 번 누르기", "Double-click"),
+        ("창에 맞춤 ↔ 100%", "Fit to window ↔ 100%"),
+    ),
+    (
+        ("오른쪽 클릭", "Right-click"),
+        (
+            "마스크를 만들 때 뺄 곳 고르기",
+            "Exclude an area while making a mask",
+        ),
+    ),
+];
+
+/// The online user guide, in the current language.
+fn guide_url() -> &'static str {
+    t(
+        "https://github.com/desafin/amsil/blob/main/docs/ko/index.md",
+        "https://github.com/desafin/amsil/blob/main/docs/en/index.md",
+    )
+}
+
+/// Button that opens the Help window.
+fn help_button(ui: &mut egui::Ui, view: &mut View) {
+    if ui
+        .button(t("도움말", "Help"))
+        .on_hover_text(t(
+            "시작하는 방법과 단축키를 봅니다 (F1)",
+            "Shows how to get started and the shortcuts (F1)",
+        ))
+        .clicked()
+    {
+        view.show_help = true;
+    }
+}
+
+/// Window with the first steps, the shortcuts and a link to the full guide.
+fn help(ctx: &egui::Context, view: &mut View) {
+    let mut open = true;
+    egui::Window::new(t("도움말", "Help"))
+        .open(&mut open)
+        .collapsible(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
+        .default_width(600.0)
+        // Sized to its contents: the window is short enough for the smallest window (640×480).
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.strong(t("처음 변환하기", "Your first conversion"));
+            let steps = [
+                t(
+                    "[새 프로젝트]로 프로젝트 파일을 만든다. 보정 내용은 여기에 바로바로 저장된다.",
+                    "Create a project file with [New project]. Edits are saved to it as you go.",
+                ),
+                t(
+                    "[폴더 가져오기]로 RAW 사진 폴더를 고른다. 왼쪽에 사진 목록이 뜬다.",
+                    "Choose a folder of RAW photos with [Import folder]. The photos are listed on the left.",
+                ),
+                t(
+                    "사진을 고르고 오른쪽에서 프리셋을 누른다. 보정은 선택한 사진 전체에 들어간다.",
+                    "Pick photos and click a preset on the right. Edits apply to every selected photo.",
+                ),
+                t(
+                    "아래쪽에서 [출력 폴더…]를 정하고 [전체 내보내기]를 누른다.",
+                    "Set [Output folder…] at the bottom and click [Export all].",
+                ),
+            ];
+            for (number, step) in steps.iter().enumerate() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("{}.", number + 1));
+                    ui.label(*step);
+                });
+            }
+            ui.separator();
+            ui.strong(t("단축키", "Shortcuts"));
+            egui::Grid::new("shortcuts")
+                .num_columns(2)
+                .striped(true)
+                .show(ui, |ui| {
+                    for (key, action) in SHORTCUTS {
+                        ui.monospace(t(key.0, key.1));
+                        ui.label(t(action.0, action.1));
+                        ui.end_row();
+                    }
+                });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(t(
+                    "보정 기능, 품질, 파일 위치 등은 사용 안내에 있습니다:",
+                    "Adjustments, quality, file locations and more are in the guide:",
+                ));
+                ui.hyperlink_to(t("사용 안내", "User guide"), guide_url());
+            });
+        });
+    view.show_help = open;
 }
 
 /// Lists a feature's model on one line. Details are in the "AI info" window.
@@ -300,6 +429,7 @@ fn start_screen(
             ui.separator();
             log_button(ui, env, actions);
             ai_info_button(ui, view);
+            help_button(ui, view);
         });
     });
     egui::CentralPanel::default().show(ui, |ui| {
@@ -318,7 +448,18 @@ fn start_screen(
             {
                 actions.push(Action::OpenProject(path));
             }
-            if !app.config.recent.is_empty() {
+            if app.config.recent.is_empty() {
+                ui.add_space(24.0);
+                if ui
+                    .link(t(
+                        "처음이라면: 시작하는 방법 보기 (F1)",
+                        "New here? See how to get started (F1)",
+                    ))
+                    .clicked()
+                {
+                    view.show_help = true;
+                }
+            } else {
                 ui.add_space(24.0);
                 ui.label(t("최근 프로젝트", "Recent projects"));
                 for path in &app.config.recent {
@@ -407,6 +548,7 @@ fn workspace(
             ui.separator();
             backend_label(ui, app, view);
             ai_info_button(ui, view);
+            help_button(ui, view);
             ui.separator();
             log_button(ui, env, actions);
             ui.separator();
@@ -2087,6 +2229,82 @@ mod tests {
     }
 
     #[test]
+    fn help_opens_from_the_button_and_with_f1() {
+        let screen = Screen::new("help");
+        let mut harness = screen.harness();
+        harness.run_steps(3);
+        assert_eq!(shown(&harness, "단축키"), 0);
+        harness.get_by_label("도움말").click();
+        harness.run_steps(3);
+        assert!(shown(&harness, "단축키") > 0, "the button opens the window");
+        harness.key_press(Key::F1);
+        harness.run_steps(3);
+        assert_eq!(shown(&harness, "단축키"), 0, "F1 closes it again");
+        harness.key_press(Key::F1);
+        harness.run_steps(3);
+        assert!(shown(&harness, "단축키") > 0, "F1 opens it");
+    }
+
+    #[test]
+    fn the_start_screen_points_newcomers_to_help() {
+        let screen = Screen::new("first-run");
+        let mut harness = screen.harness();
+        harness.run_steps(3);
+        harness
+            .get_by_label("처음이라면: 시작하는 방법 보기 (F1)")
+            .click();
+        harness.run_steps(3);
+        assert!(shown(&harness, "단축키") > 0);
+        drop(harness);
+
+        // Once there is a recent project, the hint makes way for the list.
+        screen
+            .app
+            .borrow_mut()
+            .handle(Action::NewProject(screen.dir.join("trip.amsil")));
+        screen.app.borrow_mut().handle(Action::CloseProject);
+        let mut harness = screen.harness();
+        harness.run_steps(3);
+        assert_eq!(shown(&harness, "처음이라면"), 0);
+        harness.get_by_label("trip");
+    }
+
+    /// The keys in the guide's shortcut table, in order.
+    fn guide_shortcuts(language: &str, heading: &str) -> Vec<String> {
+        let path = format!(
+            "{}/docs/{language}/getting-started.md",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        let section = text
+            .split_once(&format!("\n{heading}\n"))
+            .unwrap_or_else(|| panic!("{path}: no \"{heading}\""))
+            .1;
+        section
+            .lines()
+            .skip_while(|line| !line.starts_with('|'))
+            .take_while(|line| line.starts_with('|'))
+            .skip(2) // header and separator
+            .map(|line| {
+                line.split('|')
+                    .nth(1)
+                    .unwrap()
+                    .trim()
+                    .trim_matches('`')
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_guide_lists_the_same_shortcuts_as_the_help_window() {
+        let korean: Vec<&str> = SHORTCUTS.iter().map(|(key, _)| key.0).collect();
+        let english: Vec<&str> = SHORTCUTS.iter().map(|(key, _)| key.1).collect();
+        assert_eq!(guide_shortcuts("ko", "## 단축키"), korean);
+        assert_eq!(guide_shortcuts("en", "## Shortcuts"), english);
+    }
+
+    #[test]
     fn cancelling_a_dialog_does_nothing() {
         let screen = Screen::new("cancel-dialog");
         let mut harness = screen.harness();
@@ -2533,6 +2751,25 @@ mod tests {
     }
 
     /// Saves screen images to `target/ui/` for checking by eye. `cargo test -- --ignored render`
+    #[test]
+    #[ignore = "needs a GPU, and is for saving image files"]
+    fn render_help() {
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/ui");
+        std::fs::create_dir_all(&out).unwrap();
+        for (language, name) in [(Lang::Ko, "help.png"), (Lang::En, "help.en.png")] {
+            let screen = Screen::new("render-help");
+            screen
+                .app
+                .borrow_mut()
+                .handle(Action::SetLanguage(language));
+            let mut harness = screen.harness_scaled(egui::vec2(1100.0, 700.0), 2.0);
+            harness.run_steps(3);
+            harness.key_press(Key::F1);
+            harness.run_steps(4);
+            harness.render().unwrap().save(out.join(name)).unwrap();
+        }
+    }
+
     #[test]
     #[ignore = "needs a GPU and sample photos, and is for saving image files"]
     fn render_screens() {
@@ -3033,6 +3270,8 @@ mod tests {
         check(&mut harness, "AI preparing");
         harness.get_by_label("AI info").click();
         check(&mut harness, "AI info window");
+        harness.get_by_label("Help").click();
+        check(&mut harness, "Help window");
         handle(Action::Recommender(Some(Text::of("no model"))));
         check(&mut harness, "when the classifier model is missing");
 
@@ -3543,6 +3782,7 @@ mod tests {
                     "폴더 가져오기",
                     "스크린샷",
                     "프로젝트 닫기",
+                    "도움말",
                     "로그 열기",
                     "라이트",
                     "다크",
@@ -3560,6 +3800,7 @@ mod tests {
                     "Import folder",
                     "Screenshot",
                     "Close project",
+                    "Help",
                     "Open log",
                     "Light",
                     "Dark",

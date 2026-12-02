@@ -1,0 +1,36 @@
+# Files and the log
+
+[한국어](../ko/files.md)
+
+## Where files go
+
+| What | Where |
+|---|---|
+| Project | A single `name.amsil` file, wherever you put it |
+| Settings (language, light/dark mode, recent projects) | `~/.config/amsil/config.toml` |
+| Your own presets | `~/.config/amsil/presets/*.toml` |
+| AI models | `~/.local/share/amsil/models/` (change it with `AMSIL_MODELS`) |
+| Log | `~/.local/state/amsil/log.txt` |
+| Screenshots (F12) | A `screenshots` folder next to the project file (`스크린샷` in the Korean interface). With no project open, it is made in `~/.config/amsil/` |
+
+## The log
+
+So that you can find out what went wrong when something does, Amsil records what happens in one file. Click **[Open log]** in the window to open it. The command line writes to the same file. The log is always in English, whatever language the interface is in, so it is easy to share and to search for an error message.
+
+```
+2026-11-18 15:19:49 [info] Amsil 0.2.0 started: photos out
+2026-11-18 15:19:50 [info] Export started: 3 photos (3 at a time, quality 55)
+2026-11-18 15:19:52 [error] Failed: photos/broken.ARW: Unsupported or damaged RAW file (…)
+2026-11-18 15:19:58 [info] Export finished: done 2, skipped 0, failed 1 (8.1 s)
+```
+
+- Once it is over 1 MB, the next start moves it to `log.old.txt` and begins a new one.
+- It contains the paths of your photo files. Look through it before you send it to anyone.
+
+## Good to know
+
+- Tested only with ARW files from a Sony DSLR-A900. RAW reading is done by rawler, so other Bayer-sensor cameras that rawler supports can be read as well, but they have not been tested. Colours are tuned to match the A900's in-camera JPEGs.
+- Linux only.
+- If you have never picked a language, the interface follows the system language (Korean for a Korean locale, English otherwise).
+
+[← Guide](index.md)

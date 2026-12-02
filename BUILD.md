@@ -1,6 +1,6 @@
 # 소스에서 빌드하기
 
-받아서 쓰기만 할 거라면 빌드할 필요가 없다. [README](README.md#설치)의 릴리스 묶음을 쓰면 된다. 이 문서는 직접 빌드하거나 코드를 고치려는 사람을 위한 것이다.
+받아서 쓰기만 할 거라면 빌드할 필요가 없다. [README](README.md#빠른-시작)의 릴리스 묶음을 쓰면 된다. 이 문서는 직접 빌드하거나 코드를 고치려는 사람을 위한 것이다.
 
 ## 빌드
 
@@ -38,7 +38,7 @@ cargo test --locked
 - 선예도 측정 도구는 `scripts/sharpness/`에 있다 (캡처 샤픈 조건, 카메라 JPEG의 처리, 샤픈 필터 맞추기, 인코더 설정, 디모자익 방식). 순서와 읽는 법은 그 폴더의 README. 샘플 사진, numpy, Pillow가 필요하다.
 - 캡처 샤픈의 화면(샤픈 영역 보기, 카메라 JPEG 비교)은 `cargo test -- --ignored render_capture_views`로 `target/ui/`에 그려 볼 수 있다.
 
-커밋을 올리면 GitHub Actions가 깨끗한 Ubuntu 24.04에서 같은 절차로 빌드하고 테스트한다 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+커밋을 올리면 GitHub Actions가 깨끗한 Ubuntu 24.04에서 같은 절차로 빌드하고 테스트한다 ([`.github/workflows/ci.yml`](https://github.com/desafin/amsil/blob/main/.github/workflows/ci.yml)).
 
 ## 릴리스 묶음 만들기
 
@@ -49,7 +49,7 @@ scripts/package.sh            # dist/amsil-<버전>-linux-x86_64.tar.gz
 
 묶음에는 실행 파일, 실행 파일 옆에 두는 라이브러리(`libwebgpu_dawn.so`, `libx265`, `libde265`, `libnuma`), 모델 받기 스크립트, 안내 문서가 들어간다. x265는 배포판마다 버전 이름이 달라서(`libx265.so.199`, `.215` 등) 함께 넣지 않으면 다른 배포판에서 실행되지 않는다.
 
-`v0.1.0`처럼 `v`로 시작하는 태그를 올리면 GitHub Actions가 Ubuntu 24.04에서 빌드해 묶음을 릴리스에 올린다 ([`.github/workflows/release.yml`](.github/workflows/release.yml)). 태그의 버전은 `Cargo.toml`의 `version`과 같아야 한다.
+`v0.1.0`처럼 `v`로 시작하는 태그를 올리면 GitHub Actions가 Ubuntu 24.04에서 빌드해 묶음을 릴리스에 올린다 ([`.github/workflows/release.yml`](https://github.com/desafin/amsil/blob/main/.github/workflows/release.yml)). 태그의 버전은 `Cargo.toml`의 `version`과 같아야 한다.
 
 ```
 git tag v0.1.0
@@ -96,6 +96,6 @@ git push origin v0.1.0
 
 - **문구는 두 언어로.** 화면이나 메시지에 나오는 글은 쓰는 자리에 `t("한국어", "English")`로 나란히 적는다. 영어 화면에 한글이 남아 있으면 실패하는 테스트가 있다.
 - **로그는 영어로.** 오류와 알림처럼 화면에도 나오고 로그에도 남는 글은 `t(…)` 대신 `text!("한국어", "English")`로 만들어 `Text`로 넘긴다. 화면에는 고른 언어로, 로그에는 영어로 나온다. `t(…)`로 만든 `String`은 그 순간의 언어로 굳어서 로그에 한글이 남는다. 로그에만 쓰는 글은 처음부터 영어로 적는다.
-- **README는 두 언어로.** `README.md`(한국어)를 고치면 `README.en.md`(영어)도 같이 고친다. AI 모델의 출처는 테스트가 두 파일 모두에서 확인한다.
-- **모델은 고정해서.** 새 모델을 더할 때는 출처(릴리스 태그나 커밋)와 SHA-256을 `scripts/fetch-models.sh`에 고정하고, README 두 개(`README.md`, `README.en.md`)의 "AI 기능과 출처"에 적는다.
+- **문서는 두 언어로.** `README.md`(한국어)를 고치면 `README.en.md`(영어)도, `docs/ko/`의 쪽을 고치면 `docs/en/`의 같은 쪽도 같이 고친다. 테스트(`tests/docs.rs`)가 링크·그림·앵커와 두 언어의 쪽 구성을 확인하고, AI 모델의 출처는 `docs/*/ai-models.md` 두 파일 모두에서 확인한다. 단축키를 바꾸면 `src/ui.rs`의 `SHORTCUTS`와 `getting-started.md`의 단축키 표를 같이 고친다 (이것도 테스트가 확인한다).
+- **모델은 고정해서.** 새 모델을 더할 때는 출처(릴리스 태그나 커밋)와 SHA-256을 `scripts/fetch-models.sh`에 고정하고, `docs/ko/ai-models.md`와 `docs/en/ai-models.md`에 적는다.
 - **개인 사진은 올리지 않는다.** `DCIM/`은 깃이 무시한다.
