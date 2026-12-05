@@ -24,6 +24,7 @@ pub struct App {
     pub config: Config,
     /// The open project. None means the start screen.
     pub open: Option<Open>,
+    project_generation: u64,
     /// Notice to show in the status bar (errors included).
     pub notice: Option<String>,
     /// Where the AI models run.
@@ -54,9 +55,11 @@ pub enum Backend {
 pub struct Open {
     /// Location of the project file.
     pub path: PathBuf,
+    project_generation: u64,
     pub project: Project,
     /// Photos from all imported folders.
     pub photos: Vec<Photo>,
+    pub import_progress: Option<ImportProgress>,
     pub selected: BTreeSet<usize>,
     /// The photo shown in the preview.
     pub current: Option<usize>,
@@ -89,6 +92,19 @@ pub struct Open {
     preview_serial: u64,
     /// Request number of the before image. Used to drop stale results that arrive late.
     original_generation: u64,
+}
+
+pub enum ImportProgress {
+    ChoosingFolder,
+    Scanning {
+        visited: usize,
+        found: usize,
+    },
+    Thumbnails {
+        start: usize,
+        total: usize,
+        finished: usize,
+    },
 }
 
 pub struct Photo {
@@ -179,7 +195,32 @@ pub enum Action {
     NewProject(PathBuf),
     OpenProject(PathBuf),
     CloseProject,
+    PickFolder(FolderPurpose),
+    FolderPicked {
+        generation: u64,
+        purpose: FolderPurpose,
+        path: Option<PathBuf>,
+    },
     ImportFolder(PathBuf),
+    FolderScanProgress {
+        generation: u64,
+        visited: usize,
+        found: usize,
+    },
+    FolderScanFinished {
+        generation: u64,
+        path: PathBuf,
+        result: std::result::Result<Vec<PathBuf>, Text>,
+    },
+    ProjectScanProgress {
+        generation: u64,
+        visited: usize,
+        found: usize,
+    },
+    ProjectScanFinished {
+        generation: u64,
+        results: Vec<(usize, std::result::Result<Vec<PathBuf>, Text>)>,
+    },
     /// If `extend` is true, adds to the current selection.
     Select {
         index: usize,
@@ -319,6 +360,18 @@ pub enum Action {
 // Only a few effects are made per action, so differing variant sizes do not matter.
 #[allow(clippy::large_enum_variant)]
 pub enum Effect {
+    PickFolder {
+        generation: u64,
+        purpose: FolderPurpose,
+    },
+    ScanFolder {
+        generation: u64,
+        path: PathBuf,
+    },
+    ScanProject {
+        generation: u64,
+        folders: Vec<(usize, PathBuf)>,
+    },
     /// Makes thumbnails for the (photo index, file path) pairs.
     Thumbnails(Vec<(usize, PathBuf)>),
     Preview {
@@ -360,6 +413,12 @@ pub enum Effect {
     ProbeBackend,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderPurpose {
+    Import,
+    Export,
+}
+
 impl App {
     /// Reads the config at `config_path` and starts at the start screen.
     pub fn new(config_path: PathBuf) -> Self {
@@ -371,6 +430,7 @@ impl App {
             config: Config::load(&config_path),
             config_path,
             open: None,
+            project_generation: 0,
             notice: (!problems.is_empty()).then(|| problems.join("\n")),
             backend: Backend::Unknown,
             presets,
@@ -410,6 +470,28 @@ impl App {
             Action::OpenProject(path) => {
                 let project = Project::load(&path)?;
                 return self.enter(path, project);
+            }
+            Action::FolderPicked {
+                generation,
+                purpose,
+                path,
+            } => {
+                let Some(open) = self.open.as_mut() else {
+                    return Ok(Vec::new());
+                };
+                if open.project_generation != generation {
+                    return Ok(Vec::new());
+                }
+                open.import_progress = None;
+                return match (purpose, path) {
+                    (FolderPurpose::Import, Some(path)) => {
+                        self.try_handle(Action::ImportFolder(path))
+                    }
+                    (FolderPurpose::Export, Some(path)) => {
+                        self.try_handle(Action::SetExportFolder(path))
+                    }
+                    (_, None) => Ok(Vec::new()),
+                };
             }
             Action::Backend(backend) => {
                 match &backend {
@@ -484,7 +566,8 @@ impl App {
             | Action::Recommender(_)
             | Action::Segmenter(_)
             | Action::SkinModel(_)
-            | Action::Backend(_) => {
+            | Action::Backend(_)
+            | Action::FolderPicked { .. } => {
                 unreachable!()
             }
             Action::CloseProject => {
@@ -495,10 +578,29 @@ impl App {
                     )
                     .into());
                 }
+                if open.import_progress.is_some() {
+                    return Err(text!(
+                        "폴더를 가져오는 중에는 프로젝트를 닫을 수 없습니다.",
+                        "The project cannot be closed while a folder is being imported.",
+                    )
+                    .into());
+                }
                 open.save()?;
                 self.open = None;
             }
+            Action::PickFolder(purpose) => {
+                if open.import_progress.is_none() {
+                    open.import_progress = Some(ImportProgress::ChoosingFolder);
+                    effects.push(Effect::PickFolder {
+                        generation: open.project_generation,
+                        purpose,
+                    });
+                }
+            }
             Action::ImportFolder(path) => {
+                if open.import_progress.is_some() {
+                    return Ok(effects);
+                }
                 if open
                     .project
                     .folders
@@ -511,8 +613,47 @@ impl App {
                     )
                     .into());
                 }
-                let files = crate::job::scan(&path)?;
+                open.import_progress = Some(ImportProgress::Scanning {
+                    visited: 0,
+                    found: 0,
+                });
+                effects.push(Effect::ScanFolder {
+                    generation: open.project_generation,
+                    path,
+                });
+            }
+            Action::FolderScanProgress {
+                generation,
+                visited,
+                found,
+            } => {
+                if open.project_generation == generation
+                    && let Some(ImportProgress::Scanning {
+                        visited: current_visited,
+                        found: current_found,
+                    }) = &mut open.import_progress
+                {
+                    *current_visited = visited;
+                    *current_found = found;
+                }
+            }
+            Action::FolderScanFinished {
+                generation,
+                path,
+                result,
+            } => {
+                if open.project_generation != generation {
+                    return Ok(effects);
+                }
+                let files = match result {
+                    Ok(files) => files,
+                    Err(error) => {
+                        open.import_progress = None;
+                        return Err(error.into());
+                    }
+                };
                 if files.is_empty() {
+                    open.import_progress = None;
                     let path = path.display();
                     return Err(text!(
                         format!("이 폴더에는 RAW 파일이 없습니다: {path}"),
@@ -525,8 +666,78 @@ impl App {
                     path,
                     photos: Default::default(),
                 });
-                effects.push(open.add_photos(folder, files));
-                open.save()?;
+                if let Err(error) = open.save() {
+                    open.project.folders.pop();
+                    open.import_progress = None;
+                    return Err(error);
+                }
+                let start = open.photos.len();
+                let Effect::Thumbnails(list) = open.add_photos(folder, files) else {
+                    unreachable!()
+                };
+                open.import_progress = Some(ImportProgress::Thumbnails {
+                    start,
+                    total: list.len(),
+                    finished: 0,
+                });
+                effects.push(Effect::Thumbnails(list));
+            }
+            Action::ProjectScanProgress {
+                generation,
+                visited,
+                found,
+            } => {
+                if open.project_generation == generation
+                    && let Some(ImportProgress::Scanning {
+                        visited: current_visited,
+                        found: current_found,
+                    }) = &mut open.import_progress
+                {
+                    *current_visited = visited;
+                    *current_found = found;
+                }
+            }
+            Action::ProjectScanFinished {
+                generation,
+                results,
+            } => {
+                if open.project_generation != generation {
+                    return Ok(effects);
+                }
+                let start = open.photos.len();
+                let mut wanted = Vec::new();
+                let mut missing = Vec::new();
+                for (folder, result) in results {
+                    match result {
+                        Ok(files) => {
+                            if let Effect::Thumbnails(list) = open.add_photos(folder, files) {
+                                wanted.extend(list);
+                            }
+                        }
+                        Err(_) => {
+                            missing.push(open.project.folders[folder].path.display().to_string())
+                        }
+                    }
+                }
+                open.import_progress = if wanted.is_empty() {
+                    None
+                } else {
+                    Some(ImportProgress::Thumbnails {
+                        start,
+                        total: wanted.len(),
+                        finished: 0,
+                    })
+                };
+                if !missing.is_empty() {
+                    let missing = missing.join(", ");
+                    self.notice = Some(t(
+                        format!("폴더를 찾을 수 없습니다: {missing}"),
+                        format!("Folder not found: {missing}"),
+                    ));
+                }
+                if !wanted.is_empty() {
+                    effects.push(Effect::Thumbnails(wanted));
+                }
             }
             Action::Select { index, extend } => {
                 if index >= open.photos.len() {
@@ -811,6 +1022,18 @@ impl App {
                     photo.thumbnail = pixels;
                     photo.guess = guess;
                 }
+                if let Some(ImportProgress::Thumbnails {
+                    start,
+                    total,
+                    finished,
+                }) = &mut open.import_progress
+                    && (*start..*start + *total).contains(&index)
+                {
+                    *finished += 1;
+                    if *finished >= *total {
+                        open.import_progress = None;
+                    }
+                }
             }
             Action::PreviewReady {
                 generation,
@@ -874,10 +1097,23 @@ impl App {
 
     /// Opens a project and enters the work screen. Rescans the folders to build the photo list.
     fn enter(&mut self, path: PathBuf, project: Project) -> crate::Result<Vec<Effect>> {
-        let mut open = Open {
+        self.project_generation += 1;
+        let generation = self.project_generation;
+        let folders: Vec<_> = project
+            .folders
+            .iter()
+            .enumerate()
+            .map(|(index, folder)| (index, folder.path.clone()))
+            .collect();
+        let open = Open {
             path: path.clone(),
+            project_generation: generation,
             project,
             photos: Vec::new(),
+            import_progress: (!folders.is_empty()).then_some(ImportProgress::Scanning {
+                visited: 0,
+                found: 0,
+            }),
             selected: BTreeSet::new(),
             current: None,
             denoise_level: 0.0,
@@ -895,34 +1131,16 @@ impl App {
             preview_serial: 0,
             original_generation: 0,
         };
-        let mut wanted = Vec::new();
-        let mut missing = Vec::new();
-        for folder in 0..open.project.folders.len() {
-            // ponytail: scans the folders right here. A large folder on a slow disk can briefly
-            // freeze the UI.
-            match crate::job::scan(&open.project.folders[folder].path) {
-                Ok(files) => {
-                    if let Effect::Thumbnails(list) = open.add_photos(folder, files) {
-                        wanted.extend(list);
-                    }
-                }
-                Err(_) => missing.push(open.project.folders[folder].path.display().to_string()),
-            }
-        }
         self.open = Some(open);
         self.config.remember(&path);
         self.config.save(&self.config_path)?;
-        self.notice = (!missing.is_empty()).then(|| {
-            let missing = missing.join(", ");
-            t(
-                format!("폴더를 찾을 수 없습니다: {missing}"),
-                format!("Folder not found: {missing}"),
-            )
-        });
-        Ok(if wanted.is_empty() {
+        Ok(if folders.is_empty() {
             Vec::new()
         } else {
-            vec![Effect::Thumbnails(wanted)]
+            vec![Effect::ScanProject {
+                generation,
+                folders,
+            }]
         })
     }
 
@@ -1188,7 +1406,26 @@ mod tests {
         fn with_photos(name: &str) -> Self {
             let mut fx = Self::new(name);
             fx.app.handle(Action::NewProject(fx.dir.join("여행.amsil")));
-            fx.app.handle(Action::ImportFolder(fx.dir.join("사진")));
+            let folder = fx.dir.join("사진");
+            let effects = fx.app.handle(Action::ImportFolder(folder.clone()));
+            let Effect::ScanFolder { generation, .. } = &effects[0] else {
+                panic!("folder import did not start a scan")
+            };
+            let effects = fx.app.handle(Action::FolderScanFinished {
+                generation: *generation,
+                path: folder.clone(),
+                result: crate::job::scan(&folder).map_err(|error| Text::of(&error)),
+            });
+            let Effect::Thumbnails(list) = &effects[0] else {
+                panic!("folder import did not start thumbnails")
+            };
+            for (index, _) in list {
+                fx.app.handle(Action::Thumbnail {
+                    index: *index,
+                    pixels: None,
+                    guess: None,
+                });
+            }
             fx
         }
 
@@ -1245,10 +1482,51 @@ mod tests {
     }
 
     #[test]
+    fn choosing_a_folder_returns_to_the_ui_and_starts_a_background_scan() {
+        let mut fx = Fixture::new("picker");
+        fx.app.handle(Action::NewProject(fx.dir.join("p.amsil")));
+        let effects = fx.app.handle(Action::PickFolder(FolderPurpose::Import));
+        let [Effect::PickFolder { generation, .. }] = &effects[..] else {
+            panic!("folder picker did not start")
+        };
+        assert!(matches!(
+            fx.open().import_progress,
+            Some(ImportProgress::ChoosingFolder)
+        ));
+
+        let folder = fx.dir.join("사진");
+        let effects = fx.app.handle(Action::FolderPicked {
+            generation: *generation,
+            purpose: FolderPurpose::Import,
+            path: Some(folder.clone()),
+        });
+        assert!(matches!(
+            &effects[..],
+            [Effect::ScanFolder { path, .. }] if path == &folder
+        ));
+        assert!(matches!(
+            fx.open().import_progress,
+            Some(ImportProgress::Scanning { .. })
+        ));
+    }
+
+    #[test]
     fn importing_a_folder_lists_its_raw_files_and_asks_for_thumbnails() {
         let mut fx = Fixture::new("import");
         fx.app.handle(Action::NewProject(fx.dir.join("p.amsil")));
-        let effects = fx.app.handle(Action::ImportFolder(fx.dir.join("사진")));
+        let photos = fx.dir.join("사진");
+        let effects = fx.app.handle(Action::ImportFolder(photos.clone()));
+        let [Effect::ScanFolder { generation, path }] = &effects[..] else {
+            panic!("folder import did not start a background scan")
+        };
+        assert_eq!(path, &photos);
+        assert!(fx.open().photos.is_empty());
+
+        let effects = fx.app.handle(Action::FolderScanFinished {
+            generation: *generation,
+            path: photos.clone(),
+            result: crate::job::scan(&photos).map_err(|error| Text::of(&error)),
+        });
 
         let names: Vec<&str> = fx
             .open()
@@ -1257,7 +1535,6 @@ mod tests {
             .map(|p| p.relative.as_str())
             .collect();
         assert_eq!(names, ["a.ARW", "c.ARW", "sub/b.ARW"]);
-        let photos = fx.dir.join("사진");
         assert_eq!(
             effects,
             [Effect::Thumbnails(vec![
@@ -1286,8 +1563,17 @@ mod tests {
     fn a_folder_without_raw_files_is_not_added() {
         let mut fx = Fixture::new("empty");
         fx.app.handle(Action::NewProject(fx.dir.join("p.amsil")));
-        std::fs::create_dir_all(fx.dir.join("빈 폴더")).unwrap();
-        fx.app.handle(Action::ImportFolder(fx.dir.join("빈 폴더")));
+        let folder = fx.dir.join("빈 폴더");
+        std::fs::create_dir_all(&folder).unwrap();
+        let effects = fx.app.handle(Action::ImportFolder(folder.clone()));
+        let [Effect::ScanFolder { generation, .. }] = &effects[..] else {
+            panic!("folder import did not start a background scan")
+        };
+        fx.app.handle(Action::FolderScanFinished {
+            generation: *generation,
+            path: folder.clone(),
+            result: crate::job::scan(&folder).map_err(|error| Text::of(&error)),
+        });
         assert!(fx.open().project.folders.is_empty());
         assert!(fx.app.notice.as_ref().unwrap().contains("RAW"));
     }
@@ -1306,6 +1592,20 @@ mod tests {
         assert!(fx.app.open.is_none());
 
         let effects = fx.app.handle(Action::OpenProject(path));
+        let [
+            Effect::ScanProject {
+                generation,
+                folders,
+            },
+        ] = &effects[..]
+        else {
+            panic!("opening the project did not start a background scan")
+        };
+        let files = crate::job::scan(&folders[0].1).unwrap();
+        let effects = fx.app.handle(Action::ProjectScanFinished {
+            generation: *generation,
+            results: vec![(folders[0].0, Ok(files))],
+        });
         assert_eq!(fx.open().photos.len(), 3);
         assert_eq!(fx.open().edit(1).denoise, 0.6);
         assert_eq!(fx.open().edit(0).denoise, 0.0);

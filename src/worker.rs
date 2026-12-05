@@ -12,7 +12,7 @@ use crate::{export, preview};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 
 /// Long side of a thumbnail (pixels).
@@ -58,7 +58,7 @@ struct Sharpened {
 
 #[derive(Clone)]
 pub struct Workers {
-    tx: Sender<Action>,
+    tx: SyncSender<Action>,
     /// Signals that a result has arrived and the screen should be redrawn.
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Denoising model. Loaded when first needed and shared by preview and export.
@@ -87,7 +87,7 @@ pub struct Workers {
 
 impl Workers {
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> (Self, Receiver<Action>) {
-        let (tx, rx) = channel();
+        let (tx, rx) = sync_channel(64);
         let workers = Self {
             tx,
             wake: Arc::new(wake),
@@ -315,6 +315,78 @@ impl Workers {
     pub fn run(&self, effect: Effect) {
         let workers = self.clone();
         match effect {
+            Effect::PickFolder {
+                generation,
+                purpose,
+            } => {
+                std::thread::spawn(move || {
+                    let path = pollster::block_on(rfd::AsyncFileDialog::new().pick_folder())
+                        .map(|folder| folder.path().to_owned());
+                    workers.send(Action::FolderPicked {
+                        generation,
+                        purpose,
+                        path,
+                    });
+                });
+            }
+            Effect::ScanFolder { generation, path } => {
+                std::thread::spawn(move || {
+                    let mut last_report = std::time::Instant::now();
+                    let result = crate::job::scan_with_progress(&path, |visited, found| {
+                        if last_report.elapsed() >= std::time::Duration::from_millis(250) {
+                            last_report = std::time::Instant::now();
+                            workers.send(Action::FolderScanProgress {
+                                generation,
+                                visited,
+                                found,
+                            });
+                        }
+                    })
+                    .map_err(|error| Text::of(&error));
+                    workers.send(Action::FolderScanFinished {
+                        generation,
+                        path,
+                        result,
+                    });
+                });
+            }
+            Effect::ScanProject {
+                generation,
+                folders,
+            } => {
+                std::thread::spawn(move || {
+                    let mut visited = 0;
+                    let mut found = 0;
+                    let mut last_report = std::time::Instant::now();
+                    let results = folders
+                        .into_iter()
+                        .map(|(index, path)| {
+                            let mut folder_visited = 0;
+                            let mut folder_found = 0;
+                            let result = crate::job::scan_with_progress(&path, |seen, raw| {
+                                folder_visited = seen;
+                                folder_found = raw;
+                                if last_report.elapsed() >= std::time::Duration::from_millis(250) {
+                                    last_report = std::time::Instant::now();
+                                    workers.send(Action::ProjectScanProgress {
+                                        generation,
+                                        visited: visited + seen,
+                                        found: found + raw,
+                                    });
+                                }
+                            })
+                            .map_err(|error| Text::of(&error));
+                            visited += folder_visited;
+                            found += folder_found;
+                            (index, result)
+                        })
+                        .collect();
+                    workers.send(Action::ProjectScanFinished {
+                        generation,
+                        results,
+                    });
+                });
+            }
             Effect::Thumbnails(list) => {
                 std::thread::spawn(move || {
                     // Without the classification model, only make the thumbnail.

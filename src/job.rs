@@ -375,22 +375,42 @@ fn is_disk_full(error: &(dyn std::error::Error + 'static)) -> bool {
 
 /// Finds RAW files in a folder and its subfolders. Results are paths relative to `dir`, sorted.
 pub fn scan(dir: &Path) -> Result<Vec<PathBuf>> {
-    fn walk(root: &Path, dir: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    scan_with_progress(dir, |_, _| {})
+}
+
+/// Finds RAW files in a folder and its subfolders, reporting entries visited and RAW files found.
+pub fn scan_with_progress(
+    dir: &Path,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<Vec<PathBuf>> {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        found: &mut Vec<PathBuf>,
+        visited: &mut usize,
+        progress: &mut impl FnMut(usize, usize),
+    ) -> std::io::Result<()> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
+            *visited += 1;
             // Don't follow symlinked folders (avoids cycles).
             if entry.file_type()?.is_dir() {
-                walk(root, &path, found)?;
+                walk(root, &path, found, visited, progress)?;
             } else if path.is_file() && is_raw(&path) {
                 found.push(path.strip_prefix(root).unwrap_or(&path).to_owned());
+            }
+            if *visited % 256 == 0 {
+                progress(*visited, found.len());
             }
         }
         Ok(())
     }
     let mut found = Vec::new();
-    walk(dir, dir, &mut found)?;
+    let mut visited = 0;
+    walk(dir, dir, &mut found, &mut visited, &mut progress)?;
     found.sort();
+    progress(visited, found.len());
     Ok(found)
 }
 
@@ -602,13 +622,18 @@ mod tests {
         ] {
             std::fs::write(dir.join(name), b"").unwrap();
         }
-        let found = scan(&dir).unwrap();
+        let mut last_progress = (0, 0);
+        let found = scan_with_progress(&dir, |visited, raw| {
+            last_progress = (visited, raw);
+        })
+        .unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         let expected: Vec<PathBuf> = ["a.arw", "b.ARW", "sub/c.NEF", "sub/deeper/d.dng"]
             .iter()
             .map(PathBuf::from)
             .collect();
         assert_eq!(found, expected);
+        assert_eq!(last_progress, (9, 4));
     }
 
     #[test]

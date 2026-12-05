@@ -1,7 +1,9 @@
 //! Drawing the screen. Reads the state (`App`), draws it, and returns what the user did as an
 //! `Action`. No logic lives here.
 
-use crate::app::{Action, App, Backend, ExportState, Open, ReportView};
+use crate::app::{
+    Action, App, Backend, ExportState, FolderPurpose, ImportProgress, Open, ReportView,
+};
 use crate::capture::CaptureView;
 use crate::credits::{self, Credit, Feature};
 use crate::frame::{Frame, Layout as Shape};
@@ -20,8 +22,6 @@ pub trait Env {
     fn new_project_path(&mut self) -> Option<PathBuf>;
     /// Asks for a project file to open.
     fn open_project_path(&mut self) -> Option<PathBuf>;
-    /// Asks for a folder.
-    fn pick_folder(&mut self) -> Option<PathBuf>;
     /// Asks for a LUT (.cube) file.
     fn pick_lut(&mut self) -> Option<PathBuf>;
     /// Captures the current window. The result arrives later as `Action::SaveScreenshot`.
@@ -521,10 +521,14 @@ fn workspace(
         ui.horizontal_wrapped(|ui| {
             ui.strong(&open.project.name);
             ui.separator();
-            if ui.button(t("폴더 가져오기", "Import folder")).clicked()
-                && let Some(folder) = env.pick_folder()
+            if ui
+                .add_enabled(
+                    open.import_progress.is_none(),
+                    egui::Button::new(t("폴더 가져오기", "Import folder")),
+                )
+                .clicked()
             {
-                actions.push(Action::ImportFolder(folder));
+                actions.push(Action::PickFolder(FolderPurpose::Import));
             }
             if ui
                 .button(t("스크린샷", "Screenshot"))
@@ -538,7 +542,7 @@ fn workspace(
             }
             if ui
                 .add_enabled(
-                    !exporting,
+                    !exporting && open.import_progress.is_none(),
                     egui::Button::new(t("프로젝트 닫기", "Close project")),
                 )
                 .clicked()
@@ -559,7 +563,7 @@ fn workspace(
     });
 
     Panel::bottom("status").show(ui, |ui| status_bar(ui, app, open));
-    Panel::bottom("export").show(ui, |ui| export_bar(ui, open, view, env, actions));
+    Panel::bottom("export").show(ui, |ui| export_bar(ui, open, view, actions));
 
     // Move the edit panel to the bottom when the window is tall.
     let portrait = ui.available_width() < ui.available_height();
@@ -640,42 +644,70 @@ fn backend_help(ctx: &egui::Context, app: &App, view: &mut View) {
 
 fn status_bar(ui: &mut egui::Ui, app: &App, open: &Open) {
     ui.horizontal(|ui| {
-        match &open.export {
-            ExportState::Running {
-                report: Some(report),
-                ..
-            } => {
-                ui.label(resources(report));
-            }
-            _ => match &app.notice {
-                Some(notice) => {
-                    ui.label(notice);
+        if let Some(progress) = &open.import_progress {
+            match progress {
+                ImportProgress::ChoosingFolder => {
+                    ui.spinner();
+                    ui.label(t("폴더 선택 중…", "Choosing folder…"));
                 }
-                None => {
-                    let (photos, selected) = (open.photos.len(), open.selected.len());
-                    ui.weak(t(
-                        format!("사진 {photos}장 · 선택 {selected}장"),
-                        format!("Photos: {photos} · Selected: {selected}"),
+                ImportProgress::Scanning { visited, found } => {
+                    ui.spinner();
+                    ui.label(t(
+                        format!("폴더 검색 중 · 항목 {visited}개 · RAW {found}장"),
+                        format!("Scanning · {visited} entries · {found} RAW files"),
                     ));
                 }
-            },
-        }
-        if let ExportState::Running { total, report } = &open.export {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (finished, progress, text) = match report {
-                    Some(report) => (
-                        report.finished,
-                        report.progress,
-                        describe_remaining(report.remaining, report.idle),
-                    ),
-                    None => (0, 0.0, t("준비 중", "Preparing").to_string()),
-                };
-                ui.label(format!("{finished}/{total} · {text}"));
-                ui.add(
-                    egui::ProgressBar::new((progress / (*total).max(1) as f64) as f32)
-                        .desired_width(220.0),
-                );
-            });
+                ImportProgress::Thumbnails {
+                    total, finished, ..
+                } => {
+                    ui.label(t(
+                        format!("미리보기 준비 중 · {finished}/{total}장"),
+                        format!("Preparing thumbnails · {finished}/{total}"),
+                    ));
+                    ui.add(
+                        egui::ProgressBar::new(*finished as f32 / (*total).max(1) as f32)
+                            .desired_width(220.0),
+                    );
+                }
+            }
+        } else {
+            match &open.export {
+                ExportState::Running {
+                    report: Some(report),
+                    ..
+                } => {
+                    ui.label(resources(report));
+                }
+                _ => match &app.notice {
+                    Some(notice) => {
+                        ui.label(notice);
+                    }
+                    None => {
+                        let (photos, selected) = (open.photos.len(), open.selected.len());
+                        ui.weak(t(
+                            format!("사진 {photos}장 · 선택 {selected}장"),
+                            format!("Photos: {photos} · Selected: {selected}"),
+                        ));
+                    }
+                },
+            }
+            if let ExportState::Running { total, report } = &open.export {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (finished, progress, text) = match report {
+                        Some(report) => (
+                            report.finished,
+                            report.progress,
+                            describe_remaining(report.remaining, report.idle),
+                        ),
+                        None => (0, 0.0, t("준비 중", "Preparing").to_string()),
+                    };
+                    ui.label(format!("{finished}/{total} · {text}"));
+                    ui.add(
+                        egui::ProgressBar::new((progress / (*total).max(1) as f64) as f32)
+                            .desired_width(220.0),
+                    );
+                });
+            }
         }
     });
 }
@@ -703,25 +735,18 @@ fn quality_hint(quality: u8) -> &'static str {
     }
 }
 
-fn export_bar(
-    ui: &mut egui::Ui,
-    open: &Open,
-    view: &mut View,
-    env: &mut dyn Env,
-    actions: &mut Vec<Action>,
-) {
+fn export_bar(ui: &mut egui::Ui, open: &Open, view: &mut View, actions: &mut Vec<Action>) {
     let exporting = matches!(open.export, ExportState::Running { .. });
     // Wrap to the next line when the window is narrow.
     ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(
-                !exporting,
+                !exporting && open.import_progress.is_none(),
                 egui::Button::new(t("출력 폴더…", "Output folder…")),
             )
             .clicked()
-            && let Some(folder) = env.pick_folder()
         {
-            actions.push(Action::SetExportFolder(folder));
+            actions.push(Action::PickFolder(FolderPurpose::Export));
         }
         match &open.project.export.folder {
             Some(folder) => ui.label(folder.display().to_string()),
@@ -2076,9 +2101,6 @@ mod tests {
         fn open_project_path(&mut self) -> Option<PathBuf> {
             self.path.clone()
         }
-        fn pick_folder(&mut self) -> Option<PathBuf> {
-            self.path.clone()
-        }
         fn pick_lut(&mut self) -> Option<PathBuf> {
             self.path.clone()
         }
@@ -2127,15 +2149,38 @@ mod tests {
                 .app
                 .borrow_mut()
                 .handle(Action::NewProject(screen.dir.join("여행.amsil")));
-            screen
-                .app
-                .borrow_mut()
-                .handle(Action::ImportFolder(screen.dir.join("사진")));
+            screen.import_folder(screen.dir.join("사진"));
             screen
                 .app
                 .borrow_mut()
                 .handle(Action::Backend(Backend::Gpu));
             screen
+        }
+
+        fn import_folder(&self, folder: PathBuf) {
+            let effects = self
+                .app
+                .borrow_mut()
+                .handle(Action::ImportFolder(folder.clone()));
+            let [crate::app::Effect::ScanFolder { generation, .. }] = &effects[..] else {
+                panic!("folder import did not start a background scan")
+            };
+            let result = crate::job::scan(&folder).map_err(|error| Text::of(&error));
+            let effects = self.app.borrow_mut().handle(Action::FolderScanFinished {
+                generation: *generation,
+                path: folder,
+                result,
+            });
+            let [crate::app::Effect::Thumbnails(list)] = &effects[..] else {
+                panic!("folder import did not start thumbnail generation")
+            };
+            for (index, _) in list {
+                self.app.borrow_mut().handle(Action::Thumbnail {
+                    index: *index,
+                    pixels: None,
+                    guess: None,
+                });
+            }
         }
 
         fn harness(&self) -> Harness<'_> {
@@ -2188,6 +2233,8 @@ mod tests {
             Action::NewProject(_) => "NewProject".into(),
             Action::OpenProject(_) => "OpenProject".into(),
             Action::CloseProject => "CloseProject".into(),
+            Action::PickFolder(FolderPurpose::Import) => "PickImportFolder".into(),
+            Action::PickFolder(FolderPurpose::Export) => "PickExportFolder".into(),
             Action::ImportFolder(_) => "ImportFolder".into(),
             Action::Select { index, extend } => format!("Select {index} {extend}"),
             Action::ApplyDenoise => "ApplyDenoise".into(),
@@ -2316,23 +2363,21 @@ mod tests {
     }
 
     #[test]
-    fn importing_a_folder_lists_photos_and_clicking_one_selects_it() {
+    fn importing_a_folder_starts_the_background_folder_picker() {
         let screen = Screen::new("import");
         screen
             .app
             .borrow_mut()
             .handle(Action::NewProject(screen.dir.join("p.amsil")));
-        screen.env.borrow_mut().path = Some(screen.dir.join("사진"));
         let mut harness = screen.harness();
         harness.run();
         harness.get_by_label("폴더 가져오기").click();
-        harness.run();
-        harness.get_by_label("a.ARW");
-        harness.get_by_label("b.ARW").click();
-        // While waiting for the preview the spinner keeps turning, so the screen never settles.
         harness.run_steps(3);
-        assert_eq!(screen.app.borrow().open.as_ref().unwrap().current, Some(1));
-        assert_eq!(*screen.seen.borrow(), ["ImportFolder", "Select 1 false"]);
+        assert_eq!(*screen.seen.borrow(), ["PickImportFolder"]);
+        assert!(matches!(
+            screen.app.borrow().open.as_ref().unwrap().import_progress,
+            Some(ImportProgress::ChoosingFolder)
+        ));
     }
 
     /// Reads the zoom (%) shown in the corner of the preview.
@@ -2791,7 +2836,7 @@ mod tests {
 
         // Import a real photo folder, and make and insert the thumbnails and previews directly.
         handle(Action::OpenProject(screen.dir.join("가을 여행.amsil")));
-        handle(Action::ImportFolder(photos.clone()));
+        screen.import_folder(photos.clone());
         handle(Action::Backend(Backend::Gpu));
         let count = screen.app.borrow().open.as_ref().unwrap().photos.len();
         let mut classifier = crate::recommend::load_classifier().ok();
@@ -3180,7 +3225,7 @@ mod tests {
 
         handle(Action::OpenProject(screen.dir.join("trip.amsil")));
         check(&mut harness, "empty workspace");
-        handle(Action::ImportFolder(screen.dir.join("사진")));
+        screen.import_folder(screen.dir.join("사진"));
         handle(Action::Backend(Backend::Cpu(Text::of("no Vulkan"))));
         check(&mut harness, "before picking a photo");
 
@@ -3930,7 +3975,7 @@ mod tests {
                 std::os::unix::fs::symlink(source.with_file_name(file), folder.join(file)).unwrap();
             }
             handle(Action::NewProject(screen.dir.join("건물.amsil")));
-            handle(Action::ImportFolder(folder.clone()));
+            screen.import_folder(folder.clone());
             handle(Action::Select {
                 index: 0,
                 extend: false,
@@ -4021,7 +4066,7 @@ mod tests {
         handle(Action::NewProject(
             screen.dir.join(format!("{album}.amsil")),
         ));
-        handle(Action::ImportFolder(folder));
+        screen.import_folder(folder);
         handle(Action::Backend(Backend::Gpu));
         handle(Action::SetTheme(Theme::Dark));
 

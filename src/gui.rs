@@ -101,10 +101,6 @@ impl Env for Dialogs {
             .pick_file()
     }
 
-    fn pick_folder(&mut self) -> Option<PathBuf> {
-        rfd::FileDialog::new().pick_folder()
-    }
-
     fn pick_lut(&mut self) -> Option<PathBuf> {
         rfd::FileDialog::new()
             .set_title(t("LUT 불러오기", "Load LUT"))
