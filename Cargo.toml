@@ -1,6 +1,6 @@
 [package]
 name = "amsil"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 description = "A tool for converting RAW photos to HEIF"
 license = "GPL-3.0-or-later"
