@@ -37,6 +37,7 @@ cargo test --locked
 - README의 화면 그림(한국어 `assets/screenshots/workspace.jpg`, 영어 `workspace.en.jpg`)은 `cargo test -- --ignored render_readme_screenshot`으로 다시 만든다. 공개 저장소에 올라가는 그림이라, 쓸 사진(사람이 나오지 않는 것)의 목록이 그 테스트 안에 적혀 있다.
 - 선예도 측정 도구는 `scripts/sharpness/`에 있다 (캡처 샤픈 조건, 카메라 JPEG의 처리, 샤픈 필터 맞추기, 인코더 설정, 디모자익 방식). 순서와 읽는 법은 그 폴더의 README. 샘플 사진, numpy, Pillow가 필요하다.
 - 캡처 샤픈의 화면(샤픈 영역 보기, 카메라 JPEG 비교)은 `cargo test -- --ignored render_capture_views`로 `target/ui/`에 그려 볼 수 있다.
+- 프로그램 아이콘의 원본은 `assets/icon/amsil.svg`다. 고친 뒤 `scripts/render-icon.sh`로 옆의 PNG(16~512px)를 다시 만든다 (Chrome과 Pillow 필요). 창 아이콘은 256px PNG를 쓰고, 릴리스 묶음의 `install-desktop.sh`가 이 파일들을 프로그램 메뉴에 등록한다.
 
 커밋을 올리면 GitHub Actions가 깨끗한 Ubuntu 24.04에서 같은 절차로 빌드하고 테스트한다 ([`.github/workflows/ci.yml`](https://github.com/desafin/amsil/blob/main/.github/workflows/ci.yml)).
 

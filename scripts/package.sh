@@ -38,15 +38,16 @@ for lib in libwebgpu_dawn libx265 libde265 libnuma; do
 done
 
 cp "$root/scripts/fetch-models.sh" "$stage/fetch-models.sh"
+cp "$root/scripts/install-desktop.sh" "$stage/install-desktop.sh"
 # Documents shipped in the bundle, with the same layout as the repository so their relative links
 # keep working. tests/docs.rs checks that every link in the READMEs and the guide points inside this
 # list; keep it on one line.
-docs="README.md README.en.md LICENSE THIRD-PARTY.md BUILD.md docs/ko docs/en assets/screenshots assets/fonts/OFL.txt presets"
+docs="README.md README.en.md LICENSE THIRD-PARTY.md BUILD.md docs/ko docs/en assets/screenshots assets/icon assets/fonts/OFL.txt presets"
 for path in $docs; do
     mkdir -p "$stage/$(dirname "$path")"
     cp -R "$root/$path" "$stage/$path"
 done
-chmod +x "$stage/amsil" "$stage/fetch-models.sh"
+chmod +x "$stage/amsil" "$stage/fetch-models.sh" "$stage/install-desktop.sh"
 
 tar -C "$out" -czf "$out/$name.tar.gz" "$name"
 (cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")

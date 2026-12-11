@@ -189,10 +189,13 @@ fn ai_info_button(ui: &mut egui::Ui, view: &mut View) {
     }
 }
 
+/// A text in both languages: (Korean, English).
+type Both = (&'static str, &'static str);
+
 /// Keyboard and mouse controls listed in the Help window: (key, what it does), each as
 /// (Korean, English). The shortcut tables in `docs/{ko,en}/getting-started.md` list the same keys
 /// in the same order; a test keeps them in step.
-const SHORTCUTS: &[((&str, &str), (&str, &str))] = &[
+const SHORTCUTS: &[(Both, Both)] = &[
     (("F1", "F1"), ("도움말 열기", "Open help")),
     (
         ("F12", "F12"),

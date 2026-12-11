@@ -9,11 +9,14 @@ Download `amsil-<version>-linux-x86_64.tar.gz` from the [releases page](https://
 ```sh
 tar xf amsil-*-linux-x86_64.tar.gz
 cd amsil-*-linux-x86_64
-./fetch-models.sh   # optional: download AI models (about 420 MB)
+./fetch-models.sh     # optional: download AI models (about 420 MB)
+./install-desktop.sh  # optional: add Amsil to the application menu
 ./amsil
 ```
 
 `./fetch-models.sh` downloads the AI models used by preset suggestions, noise reduction, masks and skin retouch. Basic processing and export work without them. The models and their sources are listed in [AI models and sources](ai-models.md).
+
+`./install-desktop.sh` adds Amsil to the application menu with its icon (for the current user only). The menu entry runs the `amsil` in this folder, so run the script again if you move the folder. To remove it: `./install-desktop.sh --remove`.
 
 For 64-bit Linux; Ubuntu 24.04 or a similarly recent distribution is recommended. Windows and macOS are not supported.
 

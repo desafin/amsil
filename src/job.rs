@@ -400,7 +400,7 @@ pub fn scan_with_progress(
             } else if path.is_file() && is_raw(&path) {
                 found.push(path.strip_prefix(root).unwrap_or(&path).to_owned());
             }
-            if *visited % 256 == 0 {
+            if visited.is_multiple_of(256) {
                 progress(*visited, found.len());
             }
         }

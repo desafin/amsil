@@ -1,3 +1,5 @@
+<img src="assets/icon/amsil-128.png" width="96" alt="암실 아이콘: 붉은 안전등 아래의 인화지">
+
 # 암실 (amsil)
 
 **한국어** | [English](README.en.md)
@@ -13,7 +15,8 @@
 ```sh
 tar xf amsil-*-linux-x86_64.tar.gz
 cd amsil-*-linux-x86_64
-./fetch-models.sh   # 선택 사항: AI 모델 받기 (약 420MB)
+./fetch-models.sh     # 선택 사항: AI 모델 받기 (약 420MB)
+./install-desktop.sh  # 선택 사항: 프로그램 메뉴에 아이콘과 함께 등록
 ./amsil
 ```
 

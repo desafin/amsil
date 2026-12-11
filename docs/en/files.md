@@ -11,6 +11,7 @@
 | Your own presets | `~/.config/amsil/presets/*.toml` |
 | AI models | `~/.local/share/amsil/models/` (change it with `AMSIL_MODELS`) |
 | Log | `~/.local/state/amsil/log.txt` |
+| Application menu entry (`install-desktop.sh`) | `~/.local/share/applications/amsil.desktop`, icons in `~/.local/share/icons/hicolor/` |
 | Screenshots (F12) | A `screenshots` folder next to the project file (`스크린샷` in the Korean interface). With no project open, it is made in `~/.config/amsil/` |
 
 ## The log

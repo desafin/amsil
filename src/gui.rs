@@ -17,7 +17,11 @@ pub fn run() -> crate::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title(t("암실", "Amsil"))
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([640.0, 480.0]),
+            .with_min_inner_size([640.0, 480.0])
+            // Matches the .desktop file `install-desktop.sh` installs, so desktops (Wayland in
+            // particular, which ignores icons set by the window) show the program's icon.
+            .with_app_id("amsil")
+            .with_icon(icon()),
         ..Default::default()
     };
     eframe::run_native(
@@ -26,6 +30,13 @@ pub fn run() -> crate::Result<()> {
         Box::new(|cc| Ok(Box::new(Gui::new(&cc.egui_ctx)))),
     )
     .map_err(|e| e.to_string().into())
+}
+
+/// The program's icon (`assets/icon/amsil.svg` rendered at 256 px).
+const ICON: &[u8] = include_bytes!("../assets/icon/amsil-256.png");
+
+fn icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(ICON).expect("the bundled icon is a valid PNG")
 }
 
 /// Upper limit on a preview's long side. Even a 60-megapixel photo is scaled down to this before
@@ -141,5 +152,14 @@ impl Env for Dialogs {
                 rgba,
             }));
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_icon_is_square() {
+        let icon = super::icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
     }
 }

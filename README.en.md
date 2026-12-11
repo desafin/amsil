@@ -1,3 +1,5 @@
+<img src="assets/icon/amsil-128.png" width="96" alt="Amsil icon: a print under a red darkroom safelight">
+
 # Amsil (암실)
 
 [한국어](README.md) | **English**
@@ -13,7 +15,8 @@ Download `amsil-<version>-linux-x86_64.tar.gz` from the [releases page](https://
 ```sh
 tar xf amsil-*-linux-x86_64.tar.gz
 cd amsil-*-linux-x86_64
-./fetch-models.sh   # optional: download AI models (about 420 MB)
+./fetch-models.sh     # optional: download AI models (about 420 MB)
+./install-desktop.sh  # optional: add Amsil to the application menu, with its icon
 ./amsil
 ```
 
