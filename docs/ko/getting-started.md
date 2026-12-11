@@ -9,14 +9,28 @@
 ```sh
 tar xf amsil-*-linux-x86_64.tar.gz
 cd amsil-*-linux-x86_64
-./fetch-models.sh     # 선택 사항: AI 모델 받기 (약 420MB)
-./install-desktop.sh  # 선택 사항: 프로그램 메뉴에 등록
+./fetch-models.sh   # 선택 사항: AI 모델 받기 (약 420MB)
+./amsil             # 바로 실행
+./install.sh        # 또는 설치
 ./amsil
 ```
 
 `./fetch-models.sh`는 프리셋 추천, 노이즈 제거, 마스크, 피부 보정이 쓰는 AI 모델을 받는다. 받지 않아도 기본 현상과 내보내기는 쓸 수 있다. 모델과 출처는 [AI 모델과 출처](ai-models.md)에 있다.
 
-`./install-desktop.sh`는 암실을 프로그램 메뉴에 아이콘과 함께 등록한다 (지금 사용자만). 메뉴 항목은 이 폴더의 `amsil`을 실행하므로, 폴더를 옮기면 다시 실행한다. 지우려면 `./install-desktop.sh --remove`.
+### 설치
+
+풀어 둔 폴더에서 바로 실행해도 되지만, `./install.sh`로 설치하면 프로그램 메뉴에 아이콘과 함께 나오고 터미널에서 `amsil`로 실행할 수 있다. 관리자 권한 없이 지금 사용자에게만 설치한다.
+
+| 설치되는 것 | 위치 |
+|---|---|
+| 프로그램과 라이브러리 | `~/.local/lib/amsil/` |
+| `amsil` 명령 (위 프로그램으로 가는 링크) | `~/.local/bin/amsil` |
+| 프로그램 메뉴 항목과 아이콘 | `~/.local/share/applications/amsil.desktop`, `~/.local/share/icons/hicolor/` |
+
+- 새 버전은 그 묶음에서 `./install.sh`를 다시 실행하면 바뀐다. 설치한 뒤에는 풀어 둔 폴더를 지워도 된다.
+- 지우려면 `./uninstall.sh`. 프로젝트, 설정, 프리셋, AI 모델, 로그는 남긴다.
+- `--prefix DIR`로 다른 곳에 설치하고, `--dry-run`으로 무엇을 할지만 볼 수 있다.
+- `~/.local/bin`이 `PATH`에 없으면 메뉴에서 실행하거나 `~/.local/bin/amsil`로 실행한다.
 
 64비트 Linux용이며 Ubuntu 24.04 이상 또는 비슷한 시기의 배포판을 권장한다. Windows와 macOS는 지원하지 않는다.
 

@@ -15,9 +15,9 @@
 ```sh
 tar xf amsil-*-linux-x86_64.tar.gz
 cd amsil-*-linux-x86_64
-./fetch-models.sh     # 선택 사항: AI 모델 받기 (약 420MB)
-./install-desktop.sh  # 선택 사항: 프로그램 메뉴에 아이콘과 함께 등록
-./amsil
+./fetch-models.sh   # 선택 사항: AI 모델 받기 (약 420MB)
+./amsil             # 바로 실행
+./install.sh        # 또는 설치: 프로그램 메뉴와 amsil 명령 (~/.local, 지금 사용자만)
 ```
 
 64비트 Linux용이며 Ubuntu 24.04 이상 또는 비슷한 시기의 배포판을 권장합니다. Windows와 macOS는 지원하지 않습니다. AI 모델을 받지 않아도 기본 현상과 내보내기는 쓸 수 있습니다.

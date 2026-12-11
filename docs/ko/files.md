@@ -11,7 +11,7 @@
 | 직접 만든 프리셋 | `~/.config/amsil/presets/*.toml` |
 | AI 모델 | `~/.local/share/amsil/models/` (`AMSIL_MODELS`로 바꿀 수 있다) |
 | 로그 | `~/.local/state/amsil/log.txt` |
-| 프로그램 메뉴 항목 (`install-desktop.sh`) | `~/.local/share/applications/amsil.desktop`, 아이콘은 `~/.local/share/icons/hicolor/` |
+| 설치한 프로그램 (`install.sh`) | `~/.local/lib/amsil/`, 명령은 `~/.local/bin/amsil`, 메뉴 항목은 `~/.local/share/applications/amsil.desktop`, 아이콘은 `~/.local/share/icons/hicolor/` |
 | 스크린샷 (F12) | 프로젝트 파일 옆의 `스크린샷` 폴더 (영어 화면에서는 `screenshots`). 프로젝트를 열지 않았을 때는 `~/.config/amsil/` 안에 만든다 |
 
 ## 로그

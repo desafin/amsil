@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders assets/icon/amsil.svg to the PNG sizes next to it (used for the window icon and by
-# install-desktop.sh). Run after editing the SVG.
+# install.sh). Run after editing the SVG.
 # Requires: google-chrome (or chromium), python3 with Pillow
 set -eu
 

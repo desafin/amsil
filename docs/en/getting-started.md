@@ -9,14 +9,28 @@ Download `amsil-<version>-linux-x86_64.tar.gz` from the [releases page](https://
 ```sh
 tar xf amsil-*-linux-x86_64.tar.gz
 cd amsil-*-linux-x86_64
-./fetch-models.sh     # optional: download AI models (about 420 MB)
-./install-desktop.sh  # optional: add Amsil to the application menu
+./fetch-models.sh   # optional: download AI models (about 420 MB)
+./amsil             # run it from here
+./install.sh        # or install it
 ./amsil
 ```
 
 `./fetch-models.sh` downloads the AI models used by preset suggestions, noise reduction, masks and skin retouch. Basic processing and export work without them. The models and their sources are listed in [AI models and sources](ai-models.md).
 
-`./install-desktop.sh` adds Amsil to the application menu with its icon (for the current user only). The menu entry runs the `amsil` in this folder, so run the script again if you move the folder. To remove it: `./install-desktop.sh --remove`.
+### Installing
+
+You can run Amsil straight from the unpacked folder, but `./install.sh` puts it in the application menu with its icon and gives you an `amsil` command in the terminal. It installs for the current user only and needs no administrator rights.
+
+| What | Where |
+|---|---|
+| The program and its libraries | `~/.local/lib/amsil/` |
+| The `amsil` command (a link to the program) | `~/.local/bin/amsil` |
+| Application menu entry and icon | `~/.local/share/applications/amsil.desktop`, `~/.local/share/icons/hicolor/` |
+
+- To update, run `./install.sh` from the new version's bundle. Once installed, the unpacked folder can be deleted.
+- To remove it, run `./uninstall.sh`. Your projects, settings, presets, AI models and log are kept.
+- `--prefix DIR` installs somewhere else; `--dry-run` only shows what would happen.
+- If `~/.local/bin` is not in your `PATH`, start Amsil from the menu or run `~/.local/bin/amsil`.
 
 For 64-bit Linux; Ubuntu 24.04 or a similarly recent distribution is recommended. Windows and macOS are not supported.
 

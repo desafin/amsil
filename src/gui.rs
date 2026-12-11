@@ -18,7 +18,7 @@ pub fn run() -> crate::Result<()> {
             .with_title(t("암실", "Amsil"))
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 480.0])
-            // Matches the .desktop file `install-desktop.sh` installs, so desktops (Wayland in
+            // Matches the .desktop file `install.sh` installs, so desktops (Wayland in
             // particular, which ignores icons set by the window) show the program's icon.
             .with_app_id("amsil")
             .with_icon(icon()),

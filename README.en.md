@@ -15,9 +15,9 @@ Download `amsil-<version>-linux-x86_64.tar.gz` from the [releases page](https://
 ```sh
 tar xf amsil-*-linux-x86_64.tar.gz
 cd amsil-*-linux-x86_64
-./fetch-models.sh     # optional: download AI models (about 420 MB)
-./install-desktop.sh  # optional: add Amsil to the application menu, with its icon
-./amsil
+./fetch-models.sh   # optional: download AI models (about 420 MB)
+./amsil             # run it from here
+./install.sh        # or install it: application menu and an amsil command (~/.local, this user only)
 ```
 
 For 64-bit Linux; Ubuntu 24.04 or a similarly recent distribution is recommended. Windows and macOS are not supported. Basic processing and export work without downloading the AI models.
