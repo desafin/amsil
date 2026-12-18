@@ -22,6 +22,7 @@ Ubuntu 24.04의 패키지에서 가져온 것이다. 정확한 버전은 묶음 
 | rawler (RAW 읽기) | LGPL-2.1 | <https://github.com/dnglab/dnglab> |
 | egui, eframe (화면) | MIT 또는 Apache-2.0 | <https://github.com/emilk/egui> |
 | 나눔고딕 (글꼴) | SIL Open Font License 1.1 | <https://hangeul.naver.com/font> |
+| Noto Sans CJK KR (한자·가나 글꼴) | SIL Open Font License 1.1 | <https://github.com/notofonts/noto-cjk> |
 | 그 밖의 Rust 크레이트 | 대부분 MIT 또는 Apache-2.0 | 목록과 버전은 저장소의 `Cargo.lock` |
 
 ## 옮겨 온 알고리즘

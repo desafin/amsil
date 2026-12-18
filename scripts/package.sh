@@ -42,7 +42,7 @@ cp "$root/scripts/install.sh" "$root/scripts/uninstall.sh" "$stage/"
 # Documents shipped in the bundle, with the same layout as the repository so their relative links
 # keep working. tests/docs.rs checks that every link in the READMEs and the guide points inside this
 # list; keep it on one line.
-docs="README.md README.en.md LICENSE THIRD-PARTY.md BUILD.md docs/ko docs/en assets/screenshots assets/icon assets/fonts/OFL.txt presets"
+docs="README.md README.en.md LICENSE THIRD-PARTY.md BUILD.md docs/ko docs/en assets/screenshots assets/icon assets/fonts/OFL.txt assets/fonts/OFL-NotoSansCJK.txt presets"
 for path in $docs; do
     mkdir -p "$stage/$(dirname "$path")"
     cp -R "$root/$path" "$stage/$path"

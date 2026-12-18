@@ -68,4 +68,4 @@ Most-used shortcuts ([full table](docs/en/getting-started.md#shortcuts)):
 
 ## Licence
 
-Amsil is licensed under GPL-3.0-or-later. See [LICENSE](LICENSE). The bundled Nanum Gothic font is under the [SIL Open Font License](assets/fonts/OFL.txt).
+Amsil is licensed under GPL-3.0-or-later. See [LICENSE](LICENSE). The bundled Nanum Gothic ([license](assets/fonts/OFL.txt)) and Noto Sans CJK KR ([license](assets/fonts/OFL-NotoSansCJK.txt)) fonts are under the SIL Open Font License.

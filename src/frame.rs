@@ -7,6 +7,25 @@ use serde::{Deserialize, Serialize};
 
 /// The font built into the program (NanumGothic). Shared by the screen and frames.
 pub const FONT: &[u8] = include_bytes!("../assets/fonts/NanumGothic-Regular.ttf");
+/// Fallback for characters NanumGothic lacks: Hanja, kana and other CJK (Noto Sans CJK KR). File
+/// names and EXIF text can carry them, and without it they show up as boxes.
+pub const FALLBACK_FONT: &[u8] = include_bytes!("../assets/fonts/NotoSansCJKkr-Regular.otf");
+
+/// The built-in fonts in the order they are tried.
+fn fonts() -> [FontRef<'static>; 2] {
+    [FONT, FALLBACK_FONT].map(|data| {
+        FontRef::try_from_slice(data).expect("cannot read the font built into the program")
+    })
+}
+
+/// The first font that has `c`, and its glyph. Falls back to the first font's missing-glyph box.
+fn pick<'a>(fonts: &'a [FontRef<'static>], c: char) -> (&'a FontRef<'static>, ab_glyph::GlyphId) {
+    fonts
+        .iter()
+        .map(|font| (font, font.glyph_id(c)))
+        .find(|(_, id)| id.0 != 0)
+        .unwrap_or((&fonts[0], fonts[0].glyph_id(c)))
+}
 
 /// Shooting information to write on the frame. Values missing from the photo are empty.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -246,7 +265,7 @@ pub fn apply(image: &Image, frame: &Frame, shot: &Shot) -> Image {
 
     // Text: place the two lines in the middle of the margin right below the photo. Shrink them if
     // too long.
-    let font = FontRef::try_from_slice(FONT).expect("cannot read the font built into the program");
+    let font = fonts();
     let short = image.width.min(image.height) as f64;
     let room = image.width as f32 - 2.0 * (short * MARGIN) as f32;
     let lines: Vec<(String, f32, f32)> = caption(shot)
@@ -274,30 +293,31 @@ pub fn apply(image: &Image, frame: &Frame, shot: &Shot) -> Image {
 
 /// Width of one line written at text size `size` (pixels).
 // ponytail: no kerning. It is not noticeable at caption size.
-fn line_width(font: &FontRef, text: &str, size: f32) -> f32 {
-    let scaled = font.as_scaled(size);
+fn line_width(fonts: &[FontRef<'static>], text: &str, size: f32) -> f32 {
     text.chars()
-        .map(|c| scaled.h_advance(font.glyph_id(c)))
+        .map(|c| {
+            let (font, id) = pick(fonts, c);
+            font.as_scaled(size).h_advance(id)
+        })
         .sum()
 }
 
 /// Writes one line centred on `centre` with `top` as its top edge, at lightness `ink`.
 fn draw_line(
     image: &mut Image,
-    font: &FontRef,
+    fonts: &[FontRef<'static>],
     text: &str,
     size: f32,
     centre: f32,
     top: f32,
     ink: f32,
 ) {
-    let scaled = font.as_scaled(size);
-    let mut x = centre - line_width(font, text, size) / 2.0;
-    let baseline = top + scaled.ascent();
+    let mut x = centre - line_width(fonts, text, size) / 2.0;
+    let baseline = top + fonts[0].as_scaled(size).ascent();
     for c in text.chars() {
-        let id = font.glyph_id(c);
+        let (font, id) = pick(fonts, c);
         let glyph = id.with_scale_and_position(size, ab_glyph::point(x, baseline));
-        x += scaled.h_advance(id);
+        x += font.as_scaled(size).h_advance(id);
         let Some(outline) = font.outline_glyph(glyph) else {
             continue;
         };
@@ -365,6 +385,18 @@ mod tests {
         };
         let columns: Vec<usize> = (0..image.width).filter(|&x| inked(x)).collect();
         Some((*columns.first()?, *columns.last()?))
+    }
+
+    #[test]
+    fn characters_nanum_gothic_lacks_come_from_the_fallback_font() {
+        let fonts = fonts();
+        // Hangul stays in NanumGothic; Hanja and kana come from Noto Sans CJK.
+        assert!(std::ptr::eq(pick(&fonts, '가').0, &fonts[0]));
+        for c in ['寫', 'あ'] {
+            let (font, id) = pick(&fonts, c);
+            assert!(std::ptr::eq(font, &fonts[1]), "{c}");
+            assert_ne!(id.0, 0, "{c}");
+        }
     }
 
     #[test]

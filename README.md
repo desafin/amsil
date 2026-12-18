@@ -68,4 +68,4 @@ cd amsil-*-linux-x86_64
 
 ## 라이선스
 
-암실은 GPL-3.0-or-later를 따릅니다. 자세한 내용은 [LICENSE](LICENSE)를 참고하세요. 포함된 나눔고딕 글꼴은 [SIL Open Font License](assets/fonts/OFL.txt)를 따릅니다.
+암실은 GPL-3.0-or-later를 따릅니다. 자세한 내용은 [LICENSE](LICENSE)를 참고하세요. 포함된 나눔고딕 글꼴([라이선스](assets/fonts/OFL.txt))과 Noto Sans CJK KR 글꼴([라이선스](assets/fonts/OFL-NotoSansCJK.txt))은 SIL Open Font License를 따릅니다.

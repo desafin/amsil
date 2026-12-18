@@ -62,21 +62,25 @@ const MAX_ZOOM: f32 = 4.0;
 /// How much one wheel notch zooms.
 const WHEEL_ZOOM: f32 = 0.005;
 
-/// Registers a Korean font (NanumGothic). egui's built-in fonts have no Hangul, so on a computer
-/// without a Korean system font the text shows up as boxes. Bundling the font makes the screen look
-/// the same everywhere.
+/// Registers the built-in fonts: NanumGothic first, then Noto Sans CJK KR for the Hanja, kana and
+/// other CJK it lacks. egui does not use system fonts, so any character missing from these shows up
+/// as a box. Bundling them makes the screen look the same everywhere.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "NanumGothic".into(),
-        egui::FontData::from_static(crate::frame::FONT).into(),
-    );
-    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+    let bundled = [
+        ("NanumGothic", crate::frame::FONT),
+        ("NotoSansCJKkr", crate::frame::FALLBACK_FONT),
+    ];
+    for (name, data) in bundled {
         fonts
-            .families
-            .entry(family)
-            .or_default()
-            .insert(0, "NanumGothic".into());
+            .font_data
+            .insert(name.into(), egui::FontData::from_static(data).into());
+    }
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        let list = fonts.families.entry(family).or_default();
+        for (at, (name, _)) in bundled.iter().enumerate() {
+            list.insert(at, (*name).into());
+        }
     }
     ctx.set_fonts(fonts);
 }
@@ -3464,6 +3468,35 @@ mod tests {
         let font = ab_glyph::FontRef::try_from_slice(crate::frame::FONT).unwrap();
         for symbol in ['★', '·', '…', '×', '%', '–', '~'] {
             assert_ne!(font.glyph_id(symbol).0, 0, "{symbol}");
+        }
+    }
+
+    #[test]
+    fn hanja_and_kana_are_drawn_on_screen_not_boxes() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        let text = "寫眞 あカ 东京";
+        let galley = ctx.fonts_mut(|fonts| {
+            let id = egui::FontId::proportional(14.0);
+            assert!(fonts.has_glyphs(&id, text));
+            fonts.layout_no_wrap(text.into(), id, egui::Color32::WHITE)
+        });
+        for glyph in galley.rows.iter().flat_map(|row| &row.glyphs) {
+            if glyph.chr != ' ' {
+                // A glyph that was rasterized has a size in the texture atlas.
+                assert!(glyph.uv_rect.size.x > 0.0, "{}", glyph.chr);
+            }
+        }
+    }
+
+    #[test]
+    fn the_fallback_font_covers_hanja_kana_and_chinese() {
+        use ab_glyph::Font;
+        // File names and EXIF text can carry these; NanumGothic has none of them.
+        let font = ab_glyph::FontRef::try_from_slice(crate::frame::FALLBACK_FONT).unwrap();
+        for c in ['寫', '眞', 'あ', 'カ', '东', '京', '々'] {
+            assert_ne!(font.glyph_id(c).0, 0, "{c}");
         }
     }
 
