@@ -74,6 +74,41 @@ impl Raw {
         Ok(image)
     }
 
+    /// Camera RGB at half size, with no demosaic: each 2×2 block of the output area becomes one
+    /// pixel (its R, the mean of its two G, its B). Same units as `demosaic`. Fast enough to show
+    /// while the real thing is computed, and plenty for a picture that is scaled down anyway.
+    pub fn half(&self) -> Image {
+        let sensor = self.sensor();
+        let (x0, y0, w, h) = sensor.crop;
+        let (width, height) = (w / 2, h / 2);
+        let mut planes = [0, 1, 2].map(|_| vec![0f32; width * height]);
+        let [red, green, blue] = &mut planes;
+        // Where each color sits in a block. Blocks start at the output area's corner.
+        let colour = |dx: usize, dy: usize| crate::rcd::colour_at(x0 + dx, y0 + dy, sensor.red);
+        let corners = [(0, 0), (1, 0), (0, 1), (1, 1)];
+        if width > 0 {
+            red.par_chunks_mut(width)
+                .zip(green.par_chunks_mut(width))
+                .zip(blue.par_chunks_mut(width))
+                .enumerate()
+                .for_each(|(y, ((red, green), blue))| {
+                    for x in 0..width {
+                        let mut sum = [0f32; 3];
+                        for (dx, dy) in corners {
+                            let at = (y0 + 2 * y + dy) * sensor.width + x0 + 2 * x + dx;
+                            sum[colour(dx, dy)] += sensor.cfa[at];
+                        }
+                        (red[x], green[x], blue[x]) = (sum[0], sum[1] * 0.5, sum[2]);
+                    }
+                });
+        }
+        Image {
+            width,
+            height,
+            planes,
+        }
+    }
+
     /// The full-sensor CFA, its layout, and the output area.
     pub fn sensor(&self) -> Sensor<'_> {
         let (x, y, w, h) = self.crop_area();
@@ -430,6 +465,47 @@ mod tests {
             );
             assert!(cropped.planes[0][i] > 0.0);
         }
+    }
+
+    #[test]
+    fn the_half_size_picture_has_the_colours_of_the_demosaiced_one() {
+        let Some(sample) = crate::sample_arw() else {
+            return;
+        };
+        let raw = decode(&sample).unwrap();
+        let (full, half) = (raw.demosaic().unwrap(), raw.half());
+        assert_eq!((half.width, half.height), (full.width / 2, full.height / 2));
+        // Compare block by block (8×8 blocks of the half picture): the same scene, so the same
+        // colors, apart from what demosaicing does at edges.
+        let mean = |image: &Image, c: usize, x0: usize, y0: usize, size: usize| {
+            let mut sum = 0f64;
+            for y in y0..y0 + size {
+                for x in x0..x0 + size {
+                    sum += image.planes[c][y * image.width + x] as f64;
+                }
+            }
+            sum / (size * size) as f64
+        };
+        let (mut error, mut level, mut count) = (0f64, 0f64, 0);
+        for by in (16..half.height - 24).step_by(64) {
+            for bx in (16..half.width - 24).step_by(64) {
+                for c in 0..3 {
+                    let (a, b) = (
+                        mean(&half, c, bx, by, 8),
+                        mean(&full, c, bx * 2, by * 2, 16),
+                    );
+                    error += (a - b).abs();
+                    level += b;
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 1000);
+        assert!(
+            error / level < 0.01,
+            "relative difference {}",
+            error / level
+        );
     }
 
     #[test]

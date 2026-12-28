@@ -429,6 +429,30 @@ pub fn read(
     let timing = Timing::start();
     let raw = raw::decode(input)?;
     timing.mark(t("읽기", "read"));
+    read_decoded(raw, denoise, progress)
+}
+
+/// A rough half-size version of a decoded RAW, ready to develop at once: no demosaic, no
+/// denoising, no capture sharpening. For a first picture on screen while `read_decoded` works.
+pub fn quick(raw: &raw::Raw) -> Loaded {
+    Loaded {
+        cam: raw.half(),
+        capture_mask: Vec::new(),
+        wb: raw.wb,
+        xyz_to_cam: raw.xyz_to_cam,
+        flips: raw.flips,
+        exif: Vec::new(),
+        shot: raw.shot.clone(),
+    }
+}
+
+/// `read` for a RAW that is already decoded (`raw::decode`).
+pub fn read_decoded(
+    raw: raw::Raw,
+    denoise: Option<(&Mutex<Denoiser>, f32)>,
+    progress: &dyn Fn(f32),
+) -> Result<Read> {
+    let timing = Timing::start();
     progress(0.15);
     let plain = match denoise {
         Some((model, strength)) if strength > 0.0 => {

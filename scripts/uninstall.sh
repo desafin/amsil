@@ -4,7 +4,8 @@
 #   uninstall.sh [--prefix DIR] [--dry-run]
 #
 # DIR is the one given to install.sh (default: ~/.local). Your projects, settings, presets, AI
-# models and log (~/.config/amsil, ~/.local/share/amsil, ~/.local/state/amsil) are not touched.
+# models and log (~/.config/amsil, ~/.local/share/amsil, ~/.local/state/amsil) are not touched. Saved previews
+# (~/.cache/amsil) are not touched either; they are safe to delete.
 # --dry-run only prints what would happen.
 set -euo pipefail
 
@@ -83,6 +84,7 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d "$icons_dir" ]; then
 fi
 
 echo "kept: ~/.config/amsil, ~/.local/share/amsil and ~/.local/state/amsil (settings, presets, AI models, log)"
+echo "kept: ~/.cache/amsil (saved previews; safe to delete)"
 if [ "$dry_run" -eq 1 ]; then
     echo "dry run finished: nothing was changed"
 fi

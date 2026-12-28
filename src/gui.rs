@@ -56,6 +56,7 @@ impl Gui {
         ui::install_fonts(ctx);
         let wake = ctx.clone();
         let (workers, events) = Workers::new(move || wake.request_repaint());
+        let workers = workers.with_preview_cache(Some(crate::cache::dir()));
         workers.run(Effect::ProbeBackend);
         let env = Dialogs {
             send: Arc::new(workers.sender()),

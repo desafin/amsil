@@ -8,7 +8,7 @@ use crate::lut::Lut;
 use crate::mask::{self, Low, Mask, Point, Segmenter};
 use crate::recommend::{self, Classifier};
 use crate::skin::{self, SkinFinder};
-use crate::{export, preview};
+use crate::{cache, export, preview, raw};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -75,6 +75,8 @@ pub struct Workers {
     original_lock: Arc<Mutex<()>>,
     /// The one photo being previewed.
     base: Arc<Mutex<Option<Arc<Base>>>>,
+    /// Folder where previews are kept between sessions. None keeps nothing.
+    preview_cache: Option<PathBuf>,
     /// The last loaded LUT. Avoids re-reading the file while the strength slider is dragged.
     lut: Arc<Mutex<Option<CachedLut>>>,
     /// Photo classification model. Loaded when first needed.
@@ -98,6 +100,8 @@ impl Workers {
             latest_original: Arc::default(),
             original_lock: Arc::default(),
             base: Arc::default(),
+            // Tests must not read or leave files in the user's cache folder.
+            preview_cache: (!cfg!(test)).then(cache::dir),
             lut: Arc::default(),
             classifier: Arc::default(),
             segmenter: Arc::default(),
@@ -253,15 +257,47 @@ impl Workers {
         Ok(areas)
     }
 
+    /// Keeps previews in `dir` between sessions (None keeps nothing), and clears out old ones in
+    /// the background.
+    pub fn with_preview_cache(mut self, dir: Option<PathBuf>) -> Self {
+        self.preview_cache = dir;
+        if let Some(dir) = self.preview_cache.clone() {
+            std::thread::spawn(move || cache::prune(&dir, cache::MAX_BYTES));
+        }
+        self
+    }
+
+    /// Whether the photo is the one already loaded (at the same denoise level). Also false while
+    /// another request is busy loading: there is no telling yet, and waiting to find out would
+    /// delay the first picture.
+    fn is_loaded(&self, path: &Path, denoise: f32) -> bool {
+        self.base.try_lock().is_ok_and(|slot| {
+            slot.as_ref()
+                .is_some_and(|base| base.path == path && base.denoise == denoise)
+        })
+    }
+
     /// Reads the photo. Skips re-reading if it was just read (at the same denoise level). `true` if
     /// it was newly read. Holds the lock while reading so concurrent requests read only once.
-    fn base(&self, path: &Path, denoise: f32) -> std::result::Result<(Arc<Base>, bool), Text> {
+    /// `decoded` is the RAW if the caller has decoded it already. None if `stale` says, once it is
+    /// this request's turn, that nobody is waiting for it any more.
+    fn base(
+        &self,
+        path: &Path,
+        denoise: f32,
+        decoded: Option<raw::Raw>,
+        stale: &dyn Fn() -> bool,
+    ) -> std::result::Result<Option<(Arc<Base>, bool)>, Text> {
         let mut slot = self.base.lock().unwrap();
         if let Some(base) = slot
             .as_ref()
             .filter(|base| base.path == path && base.denoise == denoise)
         {
-            return Ok((base.clone(), false));
+            return Ok(Some((base.clone(), false)));
+        }
+        // Flipping through photos queues requests up here. Only the last one is worth reading.
+        if stale() {
+            return Ok(None);
         }
         let denoiser = if denoise > 0.0 {
             Some(self.denoiser()?)
@@ -269,7 +305,11 @@ impl Workers {
             None
         };
         let model = denoiser.as_deref().map(|model| (model, denoise));
-        let read = export::read(path, model, &|_| {}).map_err(|e| Text::of(&e))?;
+        let raw = match decoded {
+            Some(raw) => raw,
+            None => raw::decode(path).map_err(|e| Text::of(&e))?,
+        };
+        let read = export::read_decoded(raw, model, &|_| {}).map_err(|e| Text::of(&e))?;
         let base = Arc::new(Base {
             path: path.to_owned(),
             denoise,
@@ -277,7 +317,7 @@ impl Workers {
             sharpened: Mutex::default(),
         });
         *slot = Some(base.clone());
-        Ok((base, true))
+        Ok(Some((base, true)))
     }
 
     /// Capture-sharpens the loaded photo. Reuses the result if already done with the same value.
@@ -439,6 +479,22 @@ impl Workers {
                         });
                     };
                     let result = (|| -> std::result::Result<(), Text> {
+                        // A photo that must be read first takes a while. Meanwhile show the preview
+                        // saved last time, if it was made with these same edits; otherwise a
+                        // rough half-size one.
+                        let key = workers.preview_cache.as_ref().and_then(|dir| {
+                            // Area views (mask, sharpening) are passing states: not kept.
+                            if overlay.is_some() || capture_view.is_some() {
+                                return None;
+                            }
+                            let look = format!(
+                                "{denoise:?} {params:?} {lut:?} {frame:?} {masks:?} {skin:?} \
+                                 {capture:?}"
+                            );
+                            let files: Vec<&Path> =
+                                lut.iter().map(|(file, _)| file.as_path()).collect();
+                            cache::key(dir, &path, &look, &files)
+                        });
                         let lut = match &lut {
                             Some((file, strength)) => Some((workers.lut(file)?, *strength)),
                             None => None,
@@ -452,7 +508,42 @@ impl Workers {
                             capture_view,
                             ..export::Look::new(&params)
                         };
-                        let (base, new) = workers.base(&path, denoise)?;
+                        let (mut shown, mut decoded) = (false, None);
+                        if !workers.is_loaded(&path, denoise) {
+                            if let Some(saved) = key.as_ref().and_then(cache::load) {
+                                send(saved);
+                            } else {
+                                let raw = raw::decode(&path).map_err(|e| Text::of(&e))?;
+                                if stale() {
+                                    return Ok(());
+                                }
+                                // Masks and skin need the models and the full picture: left out.
+                                let rough = export::Look {
+                                    masks: &[],
+                                    skin: 0.0,
+                                    overlay: None,
+                                    capture_view: None,
+                                    ..look
+                                };
+                                let quick = export::quick(&raw);
+                                let small = preview::downscale(&quick.cam, QUICK_SIDE);
+                                let picture = quick.develop(
+                                    small.as_ref().unwrap_or(&quick.cam),
+                                    rough,
+                                    &export::Areas::default(),
+                                );
+                                send(preview::shrink(&picture, usize::MAX));
+                                decoded = Some(raw);
+                            }
+                            shown = true;
+                            if stale() {
+                                return Ok(());
+                            }
+                        }
+                        let Some((base, new)) = workers.base(&path, denoise, decoded, &stale)?
+                        else {
+                            return Ok(());
+                        };
                         if new {
                             let (radius, threshold) = base.read.auto();
                             workers.send(Action::CaptureAuto {
@@ -472,8 +563,11 @@ impl Workers {
                         if stale() {
                             return Ok(());
                         }
-                        // Show a scaled-down copy quickly first, then remake it at full size.
-                        if let Some(small) = &base.small {
+                        // Show a scaled-down copy quickly first, then remake it at full size. Not
+                        // when a first picture of this photo is already up: the full one is next.
+                        if let Some(small) = &base.small
+                            && !shown
+                        {
                             send(preview::shrink(
                                 &base.loaded.develop(small, look, &areas),
                                 usize::MAX,
@@ -484,10 +578,21 @@ impl Workers {
                         }
                         let full = base.loaded.develop(&base.loaded.cam, look, &areas);
                         if !stale() {
-                            send(preview::shrink(
-                                &full,
-                                workers.preview_side.load(SeqCst) as usize,
-                            ));
+                            let pixels =
+                                preview::shrink(&full, workers.preview_side.load(SeqCst) as usize);
+                            // Keep it for the next time this photo is opened. Failing to (a full
+                            // disk, say) only costs that head start.
+                            let kept = key.map(|key| (key, pixels.clone()));
+                            send(pixels);
+                            if let Some((key, pixels)) = kept
+                                && !stale()
+                                && let Err(error) = cache::store(&key, &pixels)
+                            {
+                                crate::log::warn(format_args!(
+                                    "Could not save the preview of {}: {error}",
+                                    path.display()
+                                ));
+                            }
                         }
                         Ok(())
                     })();
@@ -947,9 +1052,11 @@ mod tests {
                 capture: Capture::off(),
                 capture_view: None,
             });
+            // The full-size one: the first picture of a photo just opened is a rough one that
+            // leaves masks out.
             let seen = wait_for(
                 &rx,
-                |action| matches!(action, Action::PreviewReady { generation: g, .. } if *g == generation),
+                |action| matches!(action, Action::PreviewReady { generation: g, result: Ok(preview), .. } if *g == generation && preview.width.max(preview.height) == 2048),
             );
             let Some(Action::PreviewReady {
                 result: Ok(pixels), ..
@@ -1030,5 +1137,207 @@ mod tests {
             original.rgba == preview.rgba,
             "should match the preview of an unadjusted photo pixel for pixel"
         );
+    }
+
+    /// The previews that arrive for `generation`, up to and including the full-size one.
+    fn previews(rx: &Receiver<Action>, generation: u64) -> Vec<preview::Pixels> {
+        let seen = wait_for(
+            rx,
+            |action| matches!(action, Action::PreviewReady { generation: g, result: Ok(preview), .. } if *g == generation && preview.height == 2048),
+        );
+        seen.into_iter()
+            .filter_map(|action| match action {
+                Action::PreviewReady {
+                    generation: g,
+                    result: Ok(preview),
+                    ..
+                } if g == generation => Some(preview),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn preview_sizes(rx: &Receiver<Action>, generation: u64) -> Vec<(usize, usize)> {
+        let sizes = |preview: &preview::Pixels| (preview.width, preview.height);
+        previews(rx, generation).iter().map(sizes).collect()
+    }
+
+    /// Mean of each color channel (0..255).
+    fn mean_colour(pixels: &preview::Pixels) -> [f64; 3] {
+        let mut sum = [0f64; 3];
+        for pixel in pixels.rgba.chunks_exact(4) {
+            for c in 0..3 {
+                sum[c] += pixel[c] as f64;
+            }
+        }
+        sum.map(|sum| sum / (pixels.width * pixels.height) as f64)
+    }
+
+    #[test]
+    fn the_rough_first_picture_looks_like_the_full_preview() {
+        let Some(sample) = crate::sample_arw() else {
+            return;
+        };
+        let (workers, rx) = Workers::new(|| {});
+        let warm = crate::edit::Params {
+            exposure: 0.5,
+            ..Default::default()
+        };
+        workers.run(preview_of(&sample, 1, warm));
+        let [rough, full] = &previews(&rx, 1)[..] else {
+            panic!("expected a rough picture and the full preview")
+        };
+        // Upright like the full one, and the same colors overall.
+        for (a, b) in mean_colour(rough).iter().zip(mean_colour(full)) {
+            assert!((a - b).abs() < 2.0, "{a:.1} vs {b:.1}");
+        }
+        // The same picture in the same place: cell by cell on a 10×15 grid the brightness is
+        // close to the full one's, and much closer than to the full one's mirror image.
+        let cell = |pixels: &preview::Pixels, column: usize, row: usize| {
+            let (x0, x1) = (column * pixels.width / 10, (column + 1) * pixels.width / 10);
+            let (y0, y1) = (row * pixels.height / 15, (row + 1) * pixels.height / 15);
+            let mut sum = 0f64;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    sum += pixels.rgba[(y * pixels.width + x) * 4 + 1] as f64;
+                }
+            }
+            sum / ((x1 - x0) * (y1 - y0)) as f64
+        };
+        let distance = |mirror: bool| {
+            let mut sum = 0f64;
+            for row in 0..15 {
+                for column in 0..10 {
+                    let other = if mirror { 9 - column } else { column };
+                    sum += (cell(rough, column, row) - cell(full, other, row)).abs();
+                }
+            }
+            sum / 150.0
+        };
+        let (same, mirrored) = (distance(false), distance(true));
+        assert!(same < 3.0, "mean difference per cell {same:.1}");
+        assert!(same * 4.0 < mirrored, "{same:.1} vs mirrored {mirrored:.1}");
+    }
+
+    fn preview_of(path: &Path, generation: u64, params: crate::edit::Params) -> Effect {
+        Effect::Preview {
+            generation,
+            index: 0,
+            path: path.to_owned(),
+            denoise: 0.0,
+            params,
+            lut: None,
+            frame: None,
+            masks: Vec::new(),
+            overlay: None,
+            skin: 0.0,
+            capture: Capture::off(),
+            capture_view: None,
+        }
+    }
+
+    #[test]
+    fn a_photo_opened_again_shows_its_saved_preview_first_if_the_edits_are_the_same() {
+        let Some(sample) = crate::sample_arw() else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("amsil-worker-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let open = || {
+            let (workers, rx) = Workers::new(|| {});
+            (workers.with_preview_cache(Some(dir.clone())), rx)
+        };
+        // Saving happens just after the full preview is sent: waits until the one saved file
+        // is there and differs from `earlier`, and returns it.
+        let saved = |earlier: Option<Vec<u8>>| {
+            for _ in 0..500 {
+                let files: Vec<PathBuf> = std::fs::read_dir(&dir)
+                    .map(|files| files.flatten().map(|file| file.path()).collect())
+                    .unwrap_or_default();
+                if let [file] = &files[..]
+                    && file.extension().is_some_and(|ext| ext == "preview")
+                    && let Ok(bytes) = std::fs::read(file)
+                    && Some(&bytes) != earlier.as_ref()
+                {
+                    return bytes;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("the preview was not saved");
+        };
+        let plain = crate::edit::Params::default();
+        let brighter = crate::edit::Params {
+            exposure: 1.0,
+            ..Default::default()
+        };
+
+        // First time: nothing saved, so a rough small picture, then the full one.
+        let (workers, rx) = open();
+        workers.run(preview_of(&sample, 1, plain));
+        assert_eq!(preview_sizes(&rx, 1), [(800, 1200), (1365, 2048)]);
+        let first = saved(None);
+
+        // A new session (nothing loaded): the saved preview, then the full one.
+        let (workers, rx) = open();
+        workers.run(preview_of(&sample, 1, plain));
+        assert_eq!(
+            preview_sizes(&rx, 1),
+            [(1066, 1600), (1365, 2048)],
+            "the saved one is 1600 on its long side"
+        );
+        // The photo is loaded now: changing an edit goes the usual way (small, then full).
+        workers.run(preview_of(&sample, 2, brighter));
+        assert_eq!(preview_sizes(&rx, 2), [(800, 1200), (1365, 2048)]);
+        saved(Some(first));
+
+        // Another session with the first edits: what is saved was made with other edits, so it
+        // is not shown. The rough picture comes instead.
+        let (workers, rx) = open();
+        workers.run(preview_of(&sample, 1, plain));
+        assert_eq!(preview_sizes(&rx, 1), [(800, 1200), (1365, 2048)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Prints how long a photo takes to show: the first picture and the full preview, for a photo
+    /// never opened and for one with a saved preview.
+    /// `AMSIL_PHOTO=photo.ARW cargo test --release -- --ignored --nocapture time_to_preview`
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn time_to_preview() {
+        let Some(photo) = std::env::var_os("AMSIL_PHOTO")
+            .map(PathBuf::from)
+            .or_else(crate::sample_arw)
+        else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("amsil-time-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for session in ["never opened", "saved preview"] {
+            let (workers, rx) = Workers::new(|| {});
+            let workers = workers.with_preview_cache(Some(dir.clone()));
+            let started = std::time::Instant::now();
+            let mut effect = preview_of(&photo, 1, Default::default());
+            if let Effect::Preview { capture, .. } = &mut effect {
+                *capture = Capture::default();
+            }
+            workers.run(effect);
+            let mut times = Vec::new();
+            while times.len() < 2 {
+                if let Action::PreviewReady {
+                    result: Ok(preview),
+                    ..
+                } = rx.recv().unwrap()
+                {
+                    times.push((
+                        started.elapsed().as_secs_f32(),
+                        preview.width,
+                        preview.height,
+                    ));
+                }
+            }
+            eprintln!("{session}: {times:?}");
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
