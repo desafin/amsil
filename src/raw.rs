@@ -12,6 +12,7 @@ use rawler::imgop::xyz::Illuminant;
 use rawler::rawimage::RawPhotometricInterpretation;
 use rawler::rawsource::RawSource;
 use rawler::tags::TiffCommonTag;
+use rayon::prelude::*;
 use std::borrow::Cow;
 use std::io::Cursor;
 use std::path::Path;
@@ -60,13 +61,13 @@ impl Raw {
         let colour = |x: usize, y: usize| crate::rcd::colour_at(x, y, sensor.red);
         let balanced: Vec<f32> = sensor
             .cfa
-            .iter()
+            .par_iter()
             .enumerate()
             .map(|(i, v)| (v * self.wb[colour(i % w, i / w)]).clamp(0.0, 1.0))
             .collect();
         let mut full = crate::rcd::demosaic(&balanced, w, h, sensor.red);
         for (plane, wb) in full.planes.iter_mut().zip(self.wb) {
-            plane.iter_mut().for_each(|v| *v /= wb);
+            plane.par_iter_mut().for_each(|v| *v /= wb);
         }
         let image = self.crop(&full, (0, 0))?;
         debug_assert_eq!((image.width, image.height), (sensor.crop.2, sensor.crop.3));

@@ -351,36 +351,54 @@ fn contrast_threshold_of_tile(l: &[f32], w: usize, y0: usize, x0: usize, size: u
     (c + 1) as f32 / 100.0
 }
 
+/// The tile with the smallest usable variance among the `size`-pixel tiles at (row × step,
+/// column × step): (variance, y, x). Of equal tiles the first in reading order wins. (infinity, 0,
+/// 0) if none is usable. The variances are computed on several cores.
+fn flattest_tile(
+    l: &[f32],
+    w: usize,
+    size: usize,
+    rows: std::ops::Range<usize>,
+    columns: std::ops::Range<usize>,
+    step: usize,
+) -> (f32, usize, usize) {
+    use rayon::prelude::*;
+    let per_row: Vec<(f32, usize, usize)> = rows
+        .into_par_iter()
+        .map(|row| {
+            let mut best = (f32::INFINITY, 0, 0);
+            for column in columns.clone() {
+                let v = usable_variance(l, w, row * step, column * step, size);
+                if v < best.0 {
+                    best = (v, row * step, column * step);
+                }
+            }
+            best
+        })
+        .collect();
+    let mut best = (f32::INFINITY, 0, 0);
+    for candidate in per_row {
+        if candidate.0 < best.0 {
+            best = candidate;
+        }
+    }
+    best
+}
+
 /// Auto contrast threshold: finds the flattest (noise-only) tile in the photo and returns the
 /// threshold at which that tile is barely sharpened. 0 if no suitable tile exists (autoContrast in
 /// RawTherapee `buildBlendMask`).
 fn auto_threshold(l: &[f32], w: usize, h: usize) -> f32 {
     // Stage 1: scan non-overlapping 80×80 tiles. Stop as soon as one has variance/mean of 1 or
     // less.
-    let mut best = (f32::INFINITY, 0, 0);
-    for y in (0..h / 80).map(|i| i * 80) {
-        for x in (0..w / 80).map(|j| j * 80) {
-            let v = usable_variance(l, w, y, x, 80);
-            if v < best.0 {
-                best = (v, y, x);
-            }
-        }
-    }
+    let best = flattest_tile(l, w, 80, 0..h / 80, 0..w / 80, 80);
     if best.0 <= 1.0 {
         return contrast_threshold_of_tile(l, w, best.1, best.2, 80);
     }
     // Stage 2: scan 40×40 tiles in 10-pixel steps, then rescan ±10 pixels around the best one in
     // 1-pixel steps.
     let (tiles_h, tiles_w) = ((h / 10).saturating_sub(3), (w / 10).saturating_sub(3));
-    let mut best = (f32::INFINITY, 0, 0);
-    for y in (0..tiles_h).map(|i| i * 10) {
-        for x in (0..tiles_w).map(|j| j * 10) {
-            let v = usable_variance(l, w, y, x, 40);
-            if v < best.0 {
-                best = (v, y, x);
-            }
-        }
-    }
+    let best = flattest_tile(l, w, 40, 0..tiles_h, 0..tiles_w, 10);
     if h < 40 || w < 40 {
         return 0.0;
     }
@@ -410,12 +428,16 @@ pub fn blend_mask(l: &[f32], guard: &[f32], w: usize, h: usize, threshold: f32) 
     if threshold == 0.0 || w < 5 || h < 5 {
         return gaussian_blur(guard, w, h, 2.0);
     }
+    use rayon::prelude::*;
     let mut blend = vec![0f32; w * h];
-    for j in 2..h - 2 {
-        for i in 2..w - 2 {
-            blend[j * w + i] = guard[j * w + i] * blend_factor(contrast_at(l, w, j, i), threshold);
+    blend.par_chunks_mut(w).enumerate().for_each(|(j, row)| {
+        if j < 2 || j + 2 >= h {
+            return;
         }
-    }
+        for i in 2..w - 2 {
+            row[i] = guard[j * w + i] * blend_factor(contrast_at(l, w, j, i), threshold);
+        }
+    });
     // The outer 2 pixels copy the adjacent inner values.
     for j in 0..2 {
         for i in 2..w - 2 {
@@ -442,26 +464,27 @@ fn gaussian_blur(plane: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
     let total: f32 = weights.iter().sum();
     let weights: Vec<f32> = weights.iter().map(|v| v / total).collect();
     let clamp = |v: isize, n: usize| v.clamp(0, n as isize - 1) as usize;
+    use rayon::prelude::*;
     let mut across = vec![0f32; w * h];
-    for y in 0..h {
-        for x in 0..w {
+    across.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, out) in row.iter_mut().enumerate() {
             let mut sum = 0f32;
             for (k, weight) in weights.iter().enumerate() {
                 sum += weight * plane[y * w + clamp(x as isize + k as isize - r, w)];
             }
-            across[y * w + x] = sum;
+            *out = sum;
         }
-    }
+    });
     let mut out = vec![0f32; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let mut sum = 0f32;
-            for (k, weight) in weights.iter().enumerate() {
-                sum += weight * across[clamp(y as isize + k as isize - r, h) * w + x];
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        // Tap by tap over the whole row: each pixel still adds its taps in the same order.
+        for (k, weight) in weights.iter().enumerate() {
+            let source = clamp(y as isize + k as isize - r, h) * w;
+            for (out, v) in row.iter_mut().zip(&across[source..source + w]) {
+                *out += weight * v;
             }
-            out[y * w + x] = sum;
         }
-    }
+    });
     out
 }
 
@@ -572,13 +595,6 @@ impl Taps {
             .collect();
         Self { radius, taps }
     }
-
-    fn convolve(&self, plane: &[f32], i: usize) -> f32 {
-        self.taps
-            .iter()
-            .map(|&(offset, weight)| weight * plane[i.wrapping_add_signed(offset)])
-            .sum()
-    }
 }
 
 /// New luminance with blur undone by Richardson–Lucy iterations and blended by the mask
@@ -655,17 +671,6 @@ fn deconvolve(
     if !active.contains(&true) {
         return out;
     }
-    // Each pixel's tile kernel. The border band uses the nearest tile's kernel.
-    let kernel_at = |j: usize, i: usize| -> Option<&Taps> {
-        let tr = (j.saturating_sub(border) / TILE).min(rows.len() - 1);
-        let tc = (i.saturating_sub(border) / TILE).min(cols.len() - 1);
-        tile_kernel[tr * cols.len() + tc].map(|k| &kernels[k])
-    };
-    let fits = |taps: &Taps, j: usize, i: usize| {
-        let r = taps.radius;
-        j >= r && j + r < h && i >= r && i + r < w
-    };
-
     // u: deblurred estimate, t: observed / (blurred estimate). Outside the kernel's reach,
     // u = observed and t = 1.
     let mut u = y.to_vec();
@@ -689,39 +694,83 @@ fn deconvolve(
             }
         }
     };
+    // Convolves row `j` of `plane` and hands each run of pixels that share a kernel to `apply`
+    // (first column, convolved values). Pixels the kernel cannot reach are skipped. A run is
+    // convolved tap by tap across its pixels, which the compiler can turn into wide instructions;
+    // each pixel still adds its taps in the same order (the order of `Taps::taps`).
+    let convolve_row =
+        |plane: &[f32], j: usize, sums: &mut Vec<f32>, apply: &mut dyn FnMut(usize, &[f32])| {
+            let tr = (j.saturating_sub(border) / TILE).min(rows.len() - 1);
+            for tc in 0..cols.len() {
+                let Some(taps) = tile_kernel[tr * cols.len() + tc].map(|k| &kernels[k]) else {
+                    continue;
+                };
+                let r = taps.radius;
+                if j < r || j + r >= h {
+                    continue;
+                }
+                // The border band belongs to the nearest tile.
+                let x0 = if tc == 0 { r } else { cols[tc].max(r) };
+                let x1 = if tc + 1 == cols.len() {
+                    w - r
+                } else {
+                    cols[tc + 1].min(w - r)
+                };
+                if x0 >= x1 {
+                    continue;
+                }
+                sums.clear();
+                sums.resize(x1 - x0, 0.0);
+                for &(offset, weight) in &taps.taps {
+                    let start = (j * w + x0).wrapping_add_signed(offset);
+                    for (sum, v) in sums.iter_mut().zip(&plane[start..start + (x1 - x0)]) {
+                        *sum += weight * v;
+                    }
+                }
+                apply(x0, sums);
+            }
+        };
     for k in 0..iterations {
-        t.par_chunks_mut(w).enumerate().for_each(|(j, row)| {
-            for (i, v) in row.iter_mut().enumerate() {
-                if let Some(taps) = kernel_at(j, i).filter(|taps| fits(taps, j, i)) {
-                    *v = y[j * w + i] / taps.convolve(&u, j * w + i).max(1e-5);
-                }
-            }
-        });
-        u.par_chunks_mut(w).enumerate().for_each(|(j, row)| {
-            for (i, v) in row.iter_mut().enumerate() {
-                if let Some(taps) = kernel_at(j, i).filter(|taps| fits(taps, j, i)) {
-                    *v *= taps.convolve(&t, j * w + i);
-                }
-            }
-        });
+        t.par_chunks_mut(w)
+            .enumerate()
+            .for_each_init(Vec::new, |sums, (j, row)| {
+                convolve_row(&u, j, sums, &mut |x0, blurred| {
+                    let observed = &y[j * w + x0..];
+                    for ((v, b), o) in row[x0..].iter_mut().zip(blurred).zip(observed) {
+                        *v = o / b.max(1e-5);
+                    }
+                });
+            });
+        u.par_chunks_mut(w)
+            .enumerate()
+            .for_each_init(Vec::new, |sums, (j, row)| {
+                convolve_row(&t, j, sums, &mut |x0, blurred| {
+                    for (v, b) in row[x0..].iter_mut().zip(blurred) {
+                        *v *= b;
+                    }
+                });
+            });
         // Tiles that overshoot (estimate falls below half the observed value) stop at this
         // iteration's values.
         if capture.auto_stop && k + 1 < iterations {
-            for tile in 0..active.len() {
-                if !active[tile] || stopped[tile] {
-                    continue;
-                }
-                let (y0, y1, x0, x1) = region(tile);
-                let overshoot = (y0..y1).any(|j| {
-                    (x0..x1).any(|i| {
-                        let p = j * w + i;
-                        u[p] < y[p] * blend[p] * 0.5
+            let overshot: Vec<usize> = (0..active.len())
+                .into_par_iter()
+                .filter(|&tile| {
+                    if !active[tile] || stopped[tile] {
+                        return false;
+                    }
+                    let (y0, y1, x0, x1) = region(tile);
+                    (y0..y1).any(|j| {
+                        (x0..x1).any(|i| {
+                            let p = j * w + i;
+                            u[p] < y[p] * blend[p] * 0.5
+                        })
                     })
-                });
-                if overshoot {
-                    stopped[tile] = true;
-                    settle(&mut out, &u, tile);
-                }
+                })
+                .collect();
+            for tile in overshot {
+                stopped[tile] = true;
+                settle(&mut out, &u, tile);
             }
             if active.iter().zip(&stopped).all(|(&a, &s)| !a || s) {
                 return out;

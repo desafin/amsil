@@ -4,16 +4,19 @@
 //! (<https://github.com/LuisSR/RCD-Demosaicing>, commit 0aa9d6e234f5), GPL-3.0.
 //! The original C code is ported to Rust as is, down to the order of operations, so interior pixels
 //! match the original exactly (verified against the reference data in `scripts/rcd-reference`). It
-//! differs from the original in two ways.
+//! differs from the original in three ways.
 //! - Start column: in the original, operator precedence makes `4 + FC(row, 0) & 1` evaluate as
 //!   `(4 + FC) & 1`, so it also processes columns 0–3 and reads the end of the previous row (on row
 //!   4 it reads before the start of the buffer). Here it starts at column 4 or 5 as intended. The
 //!   effect reaches up to column 8.
+//! - Threads: rows are computed on several cores. Each pixel's arithmetic is unchanged and no step
+//!   reads a value that the same step writes, so the result does not depend on the order.
 //! - Borders: the original fills the outer 4 pixels with a 3×3 same-color average. Because its
 //!   buffer starts at zero, the pixels just inside (4–9) come out dark, so here the outer 10 pixels
 //!   are filled the same way.
 
 use crate::Image;
+use rayon::prelude::*;
 
 /// Width (pixels) of the outer band filled with the 3×3 same-color average.
 pub const BORDER: usize = 10;
@@ -25,11 +28,18 @@ pub const BORDER: usize = 10;
 pub fn demosaic(cfa: &[f32], width: usize, height: usize, red: (usize, usize)) -> Image {
     assert_eq!(cfa.len(), width * height);
     let mut rgb = [0, 1, 2].map(|_| vec![0f32; width * height]);
-    for y in 0..height {
-        for x in 0..width {
-            let i = y * width + x;
-            rgb[colour_at(x, y, red)][i] = cfa[i];
-        }
+    for (c, plane) in rgb.iter_mut().enumerate() {
+        plane
+            .par_chunks_mut(width)
+            .zip(cfa.par_chunks(width))
+            .enumerate()
+            .for_each(|(y, (row, source))| {
+                for x in 0..width {
+                    if colour_at(x, y, red) == c {
+                        row[x] = source[x];
+                    }
+                }
+            });
     }
     // The original algorithm only runs at least 4 pixels in from every edge. Anything smaller only
     // gets the border fill.
@@ -149,14 +159,14 @@ impl Rcd<'_> {
         let (w, h) = (self.width, self.height);
         let w1 = w as isize;
         let mut vh_dir = vec![0f32; w * h];
-        for y in 4..h - 4 {
-            for x in 4..w - 4 {
+        self.inner_rows(&mut vh_dir, 4, |y, row| {
+            for (x, out) in row.iter_mut().enumerate().take(w - 4).skip(4) {
                 let i = y * w + x;
                 let v = stat(|k| self.at(i, k * w1));
                 let hh = stat(|k| self.at(i, k));
-                vh_dir[i] = v / (v + hh);
+                *out = v / (v + hh);
             }
-        }
+        });
         vh_dir
     }
 
@@ -165,23 +175,24 @@ impl Rcd<'_> {
         let (w, h) = (self.width, self.height);
         let w1 = w as isize;
         let mut lpf = vec![0f32; w * h];
-        for y in 2..h - 2 {
+        self.inner_rows(&mut lpf, 2, |y, row| {
             for x in (self.red_blue_start(y, 2)..w - 2).step_by(2) {
                 let i = y * w + x;
                 let c = |k| self.at(i, k);
-                lpf[i] = 0.25 * c(0)
+                row[x] = 0.25 * c(0)
                     + 0.125 * (c(-w1) + c(w1) + c(-1) + c(1))
                     + 0.0625 * (c(-w1 - 1) + c(-w1 + 1) + c(w1 - 1) + c(w1 + 1));
             }
-        }
+        });
         lpf
     }
 
     /// Step 3.1: green at R/B sites (RCD:87-116).
     fn green_at_red_blue(&self, vh_dir: &[f32], lpf: &[f32], rgb: &mut [Vec<f32>; 3]) {
-        let (w, h) = (self.width, self.height);
+        let w = self.width;
         let (w1, w2, w3, w4) = (w as isize, 2 * w as isize, 3 * w as isize, 4 * w as isize);
-        for y in 4..h - 4 {
+        // Reads only the CFA and the two maps, never the green plane being written.
+        self.inner_rows(&mut rgb[1], 4, |y, row| {
             for x in (self.red_blue_start(y, 4)..w - 4).step_by(2) {
                 let i = y * w + x;
                 let c = |k| self.at(i, k);
@@ -209,9 +220,9 @@ impl Rcd<'_> {
 
                 let v_est = (s_grad * n_est + n_grad * s_est) / (n_grad + s_grad);
                 let h_est = (w_grad * e_est + e_grad * w_est) / (e_grad + w_grad);
-                rgb[1][i] = (disc * h_est + (1.0 - disc) * v_est).clamp(0.0, 1.0);
+                row[x] = (disc * h_est + (1.0 - disc) * v_est).clamp(0.0, 1.0);
             }
-        }
+        });
     }
 
     /// Step 4.1: diagonal P(↘)/Q(↙) discrimination (RCD:126-137).
@@ -219,14 +230,14 @@ impl Rcd<'_> {
         let (w, h) = (self.width, self.height);
         let w1 = w as isize;
         let mut pq_dir = vec![0f32; w * h];
-        for y in 4..h - 4 {
+        self.inner_rows(&mut pq_dir, 4, |y, row| {
             for x in (self.red_blue_start(y, 4)..w - 4).step_by(2) {
                 let i = y * w + x;
                 let p = stat(|k| self.at(i, k * (w1 + 1)));
                 let q = stat(|k| self.at(i, -k * (w1 - 1)));
-                pq_dir[i] = p / (p + q);
+                row[x] = p / (p + q);
             }
-        }
+        });
         pq_dir
     }
 
@@ -234,93 +245,139 @@ impl Rcd<'_> {
     fn red_blue_at_blue_red(&self, pq_dir: &[f32], rgb: &mut [Vec<f32>; 3]) {
         let (w, h) = (self.width, self.height);
         let (w1, w2, w3) = (w as isize, 2 * w as isize, 3 * w as isize);
-        for y in 4..h - 4 {
-            let start = self.red_blue_start(y, 4);
-            let c = 2 - self.colour(start, y);
-            for x in (start..w - 4).step_by(2) {
-                let i = y * w + x;
-                let at = |plane: &Vec<f32>, k: isize| plane[i.wrapping_add_signed(k)];
-                let (o, g) = (&rgb[c], &rgb[1]);
-                let d = |k: isize| pq_dir[i.wrapping_add_signed(k)];
-                let disc = discriminate(d(0), [d(-w1 - 1), d(-w1 + 1), d(w1 - 1), d(w1 + 1)]);
+        let [red, green, blue] = rgb;
+        let green = &*green;
+        red.par_chunks_mut(w)
+            .zip(blue.par_chunks_mut(w))
+            .enumerate()
+            .for_each(|(y, (red_row, blue_row))| {
+                if y < 4 || y + 4 >= h {
+                    return;
+                }
+                let start = self.red_blue_start(y, 4);
+                let c = 2 - self.colour(start, y);
+                let row = if c == 0 { red_row } else { blue_row };
+                for x in (start..w - 4).step_by(2) {
+                    let i = y * w + x;
+                    // The other color is read only at its own sensor sites (the diagonal
+                    // neighbors), where the plane still holds the CFA value. Reading the CFA
+                    // instead lets the rows of that plane be written at the same time.
+                    let o = |k: isize| self.at(i, k);
+                    let g = |k: isize| green[i.wrapping_add_signed(k)];
+                    let d = |k: isize| pq_dir[i.wrapping_add_signed(k)];
+                    let disc = discriminate(d(0), [d(-w1 - 1), d(-w1 + 1), d(w1 - 1), d(w1 + 1)]);
 
-                let nw_grad = gradient(&[
-                    at(o, -w1 - 1) - at(o, w1 + 1),
-                    at(o, -w1 - 1) - at(o, -w3 - 3),
-                    at(g, 0) - at(g, -w2 - 2),
-                ]);
-                let ne_grad = gradient(&[
-                    at(o, -w1 + 1) - at(o, w1 - 1),
-                    at(o, -w1 + 1) - at(o, -w3 + 3),
-                    at(g, 0) - at(g, -w2 + 2),
-                ]);
-                let sw_grad = gradient(&[
-                    at(o, w1 - 1) - at(o, -w1 + 1),
-                    at(o, w1 - 1) - at(o, w3 - 3),
-                    at(g, 0) - at(g, w2 - 2),
-                ]);
-                let se_grad = gradient(&[
-                    at(o, w1 + 1) - at(o, -w1 - 1),
-                    at(o, w1 + 1) - at(o, w3 + 3),
-                    at(g, 0) - at(g, w2 + 2),
-                ]);
+                    let nw_grad = gradient(&[
+                        o(-w1 - 1) - o(w1 + 1),
+                        o(-w1 - 1) - o(-w3 - 3),
+                        g(0) - g(-w2 - 2),
+                    ]);
+                    let ne_grad = gradient(&[
+                        o(-w1 + 1) - o(w1 - 1),
+                        o(-w1 + 1) - o(-w3 + 3),
+                        g(0) - g(-w2 + 2),
+                    ]);
+                    let sw_grad = gradient(&[
+                        o(w1 - 1) - o(-w1 + 1),
+                        o(w1 - 1) - o(w3 - 3),
+                        g(0) - g(w2 - 2),
+                    ]);
+                    let se_grad = gradient(&[
+                        o(w1 + 1) - o(-w1 - 1),
+                        o(w1 + 1) - o(w3 + 3),
+                        g(0) - g(w2 + 2),
+                    ]);
 
-                let difference = |k: isize| at(o, k) - at(g, k);
-                let (nw_est, ne_est) = (difference(-w1 - 1), difference(-w1 + 1));
-                let (sw_est, se_est) = (difference(w1 - 1), difference(w1 + 1));
+                    let difference = |k: isize| o(k) - g(k);
+                    let (nw_est, ne_est) = (difference(-w1 - 1), difference(-w1 + 1));
+                    let (sw_est, se_est) = (difference(w1 - 1), difference(w1 + 1));
 
-                let p_est = (nw_grad * se_est + se_grad * nw_est) / (nw_grad + se_grad);
-                let q_est = (ne_grad * sw_est + sw_grad * ne_est) / (ne_grad + sw_grad);
-                let value = (at(g, 0) + (1.0 - disc) * p_est + disc * q_est).clamp(0.0, 1.0);
-                rgb[c][i] = value;
-            }
-        }
+                    let p_est = (nw_grad * se_est + se_grad * nw_est) / (nw_grad + se_grad);
+                    let q_est = (ne_grad * sw_est + sw_grad * ne_est) / (ne_grad + sw_grad);
+                    row[x] = (g(0) + (1.0 - disc) * p_est + disc * q_est).clamp(0.0, 1.0);
+                }
+            });
     }
 
     /// Step 4.3: R and B at green sites (RCD:174-206).
     fn red_blue_at_green(&self, vh_dir: &[f32], rgb: &mut [Vec<f32>; 3]) {
         let (w, h) = (self.width, self.height);
         let (w1, w2, w3) = (w as isize, 2 * w as isize, 3 * w as isize);
-        for y in 4..h - 4 {
-            for x in (self.green_start(y)..w - 4).step_by(2) {
-                let i = y * w + x;
-                let d = |k: isize| vh_dir[i.wrapping_add_signed(k)];
-                let disc = discriminate(d(0), [d(-w1 - 1), d(-w1 + 1), d(w1 - 1), d(w1 + 1)]);
-                for c in [0, 2] {
-                    let at = |plane: &Vec<f32>, k: isize| plane[i.wrapping_add_signed(k)];
-                    let (o, g) = (&rgb[c], &rgb[1]);
-                    let n_grad = gradient(&[
-                        at(g, 0) - at(g, -w2),
-                        at(o, -w1) - at(o, w1),
-                        at(o, -w1) - at(o, -w3),
-                    ]);
-                    let s_grad = gradient(&[
-                        at(g, 0) - at(g, w2),
-                        at(o, w1) - at(o, -w1),
-                        at(o, w1) - at(o, w3),
-                    ]);
-                    let w_grad = gradient(&[
-                        at(g, 0) - at(g, -2),
-                        at(o, -1) - at(o, 1),
-                        at(o, -1) - at(o, -3),
-                    ]);
-                    let e_grad = gradient(&[
-                        at(g, 0) - at(g, 2),
-                        at(o, 1) - at(o, -1),
-                        at(o, 1) - at(o, 3),
-                    ]);
+        // R and B are read only at non-green sites (the neighbors straight up, down, left and
+        // right), which this step does not write. Still, the same planes are read and written, so
+        // each band of rows is computed on several cores and then stored.
+        const BAND: usize = 256;
+        for band in (4..h - 4).step_by(BAND) {
+            let values: Vec<Vec<[f32; 2]>> = (band..(band + BAND).min(h - 4))
+                .into_par_iter()
+                .map(|y| {
+                    (self.green_start(y)..w - 4)
+                        .step_by(2)
+                        .map(|x| {
+                            let i = y * w + x;
+                            let d = |k: isize| vh_dir[i.wrapping_add_signed(k)];
+                            let disc =
+                                discriminate(d(0), [d(-w1 - 1), d(-w1 + 1), d(w1 - 1), d(w1 + 1)]);
+                            [0, 2].map(|c| {
+                                let at =
+                                    |plane: &Vec<f32>, k: isize| plane[i.wrapping_add_signed(k)];
+                                let (o, g) = (&rgb[c], &rgb[1]);
+                                let n_grad = gradient(&[
+                                    at(g, 0) - at(g, -w2),
+                                    at(o, -w1) - at(o, w1),
+                                    at(o, -w1) - at(o, -w3),
+                                ]);
+                                let s_grad = gradient(&[
+                                    at(g, 0) - at(g, w2),
+                                    at(o, w1) - at(o, -w1),
+                                    at(o, w1) - at(o, w3),
+                                ]);
+                                let w_grad = gradient(&[
+                                    at(g, 0) - at(g, -2),
+                                    at(o, -1) - at(o, 1),
+                                    at(o, -1) - at(o, -3),
+                                ]);
+                                let e_grad = gradient(&[
+                                    at(g, 0) - at(g, 2),
+                                    at(o, 1) - at(o, -1),
+                                    at(o, 1) - at(o, 3),
+                                ]);
 
-                    let difference = |k: isize| at(o, k) - at(g, k);
-                    let (n_est, s_est) = (difference(-w1), difference(w1));
-                    let (w_est, e_est) = (difference(-1), difference(1));
+                                let difference = |k: isize| at(o, k) - at(g, k);
+                                let (n_est, s_est) = (difference(-w1), difference(w1));
+                                let (w_est, e_est) = (difference(-1), difference(1));
 
-                    let v_est = (n_grad * s_est + s_grad * n_est) / (n_grad + s_grad);
-                    let h_est = (e_grad * w_est + w_grad * e_est) / (e_grad + w_grad);
-                    let value = (at(g, 0) + (1.0 - disc) * v_est + disc * h_est).clamp(0.0, 1.0);
-                    rgb[c][i] = value;
+                                let v_est = (n_grad * s_est + s_grad * n_est) / (n_grad + s_grad);
+                                let h_est = (e_grad * w_est + w_grad * e_est) / (e_grad + w_grad);
+                                (at(g, 0) + (1.0 - disc) * v_est + disc * h_est).clamp(0.0, 1.0)
+                            })
+                        })
+                        .collect()
+                })
+                .collect();
+            for (y, row) in (band..).zip(&values) {
+                for (x, [red, blue]) in (self.green_start(y)..w - 4).step_by(2).zip(row) {
+                    rgb[0][y * w + x] = *red;
+                    rgb[2][y * w + x] = *blue;
                 }
             }
         }
+    }
+
+    /// Runs `fill(y, row)` on several cores for every row at least `margin` rows from the top and
+    /// bottom of `plane`.
+    fn inner_rows(
+        &self,
+        plane: &mut [f32],
+        margin: usize,
+        fill: impl Fn(usize, &mut [f32]) + Sync,
+    ) {
+        let h = self.height;
+        plane
+            .par_chunks_mut(self.width)
+            .enumerate()
+            .filter(|(y, _)| *y >= margin && *y + margin < h)
+            .for_each(|(y, row)| fill(y, row));
     }
 }
 
