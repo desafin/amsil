@@ -47,6 +47,7 @@ So that you can find out what went wrong when something does, Amsil records what
 
 - Tested only with ARW files from a Sony DSLR-A900. RAW reading is done by rawler, so other Bayer-sensor cameras that rawler supports can be read as well, but they have not been tested. Colours are tuned to match the A900's in-camera JPEGs.
 - Runs on Linux and Windows. macOS is not supported.
+- On GNOME (Wayland) the window title is just `Amsil`, without the project name, because the title bar there cannot draw Korean. The project name is at the top left inside the window.
 - If you have never picked a language, the interface follows the system language (Korean for a Korean locale, English otherwise).
 
 [← Guide](index.md)

@@ -15,7 +15,7 @@ use std::sync::mpsc::Receiver;
 pub fn run() -> crate::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(t("암실", "Amsil"))
+            .with_title(ui::window_title(None, None))
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 480.0])
             // Matches the .desktop file `install.sh` installs, so desktops (Wayland in

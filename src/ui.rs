@@ -133,6 +133,49 @@ fn app_name() -> &'static str {
     t("암실", "Amsil")
 }
 
+/// The window title: the project's name and, while exporting, how far along it is.
+pub fn window_title(project: Option<&str>, progress: Option<f64>) -> String {
+    static PLAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let plain = *PLAIN.get_or_init(|| {
+        cfg!(target_os = "linux")
+            && title_bar_is_latin_only(
+                std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+                std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
+            )
+    });
+    title_from(project, progress, plain)
+}
+
+/// Whether the title bar can show Latin letters only. GNOME on Wayland leaves the title bar to the
+/// program, and the library that draws it reads a single font file with no fallback, so Korean
+/// comes out as empty boxes.
+fn title_bar_is_latin_only(wayland_display: Option<&str>, desktop: Option<&str>) -> bool {
+    wayland_display.is_some_and(|display| !display.is_empty())
+        && desktop.is_some_and(|desktop| {
+            desktop
+                .split(':')
+                .any(|name| name.eq_ignore_ascii_case("GNOME"))
+        })
+}
+
+/// `plain` keeps to letters every title bar can draw: the program's English name, no project name
+/// (it is on screen at the top left anyway).
+fn title_from(project: Option<&str>, progress: Option<f64>, plain: bool) -> String {
+    let mut parts = Vec::new();
+    if let Some(progress) = progress {
+        parts.push(format!("{progress:.0}%"));
+    }
+    if plain {
+        parts.push("Amsil".to_owned());
+        return parts.join(" - ");
+    }
+    if let Some(project) = project {
+        parts.push(project.to_owned());
+    }
+    parts.push(app_name().to_owned());
+    parts.join(" · ")
+}
+
 /// Matches placement order to on-screen order. Where a layout fills from the right, later items end
 /// up on the left, so reverse them.
 fn in_reading_order<T, const N: usize>(ui: &egui::Ui, mut items: [T; N]) -> [T; N] {
@@ -502,20 +545,14 @@ fn workspace(
 ) {
     let exporting = matches!(open.export, ExportState::Running { .. });
     // While exporting, show progress in the window title too (visible even when minimized).
-    let title = match &open.export {
+    let progress = match &open.export {
         ExportState::Running {
             total,
             report: Some(report),
-        } => {
-            format!(
-                "{:.0}% · {} · {}",
-                report.progress / (*total).max(1) as f64 * 100.0,
-                open.project.name,
-                app_name()
-            )
-        }
-        _ => format!("{} · {}", open.project.name, app_name()),
+        } => Some(report.progress / (*total).max(1) as f64 * 100.0),
+        _ => None,
     };
+    let title = window_title(Some(&open.project.name), progress);
     // Send only when the title changes. Sending every time keeps the screen redrawing nonstop.
     if view.title != title {
         ui.ctx()
@@ -2036,6 +2073,39 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use std::cell::RefCell;
+
+    #[test]
+    fn the_title_names_the_project_and_the_export_progress() {
+        assert_eq!(title_from(None, None, false), app_name());
+        assert_eq!(
+            title_from(Some("여행"), None, false),
+            format!("여행 · {}", app_name())
+        );
+        assert_eq!(
+            title_from(Some("여행"), Some(41.6), false),
+            format!("42% · 여행 · {}", app_name())
+        );
+    }
+
+    #[test]
+    fn a_title_bar_without_korean_gets_a_plain_title() {
+        assert_eq!(title_from(Some("여행"), None, true), "Amsil");
+        assert_eq!(title_from(Some("여행"), Some(41.6), true), "42% - Amsil");
+        assert!(title_from(Some("여행"), Some(41.6), true).is_ascii());
+    }
+
+    #[test]
+    fn only_gnome_on_wayland_draws_a_latin_only_title_bar() {
+        assert!(title_bar_is_latin_only(
+            Some("wayland-0"),
+            Some("ubuntu:GNOME")
+        ));
+        assert!(title_bar_is_latin_only(Some("wayland-0"), Some("GNOME")));
+        assert!(!title_bar_is_latin_only(None, Some("ubuntu:GNOME")));
+        assert!(!title_bar_is_latin_only(Some(""), Some("GNOME")));
+        assert!(!title_bar_is_latin_only(Some("wayland-0"), Some("KDE")));
+        assert!(!title_bar_is_latin_only(Some("wayland-0"), None));
+    }
 
     use egui::vec2;
 
