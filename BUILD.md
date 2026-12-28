@@ -82,7 +82,7 @@ git push origin v0.1.0
 
 ## 코드 구조
 
-크레이트 하나다. 화면과 로직은 Model-View-Update 구조로 나뉘어 있다: 상태를 바꾸는 곳은 `App::handle` 하나뿐이고, 화면은 상태를 읽어 그리기만 하며, 오래 걸리는 일은 백그라운드 스레드가 한다.
+크레이트 하나다. 화면과 로직은 Model-View-Update 구조로 나뉘어 있다: 상태를 바꾸는 곳은 `App::handle` 하나뿐이고, 화면은 상태를 읽어 그리기만 하며, 오래 걸리는 일은 백그라운드 스레드가 한다. 모듈 사이의 흐름, 스레드, 사진 한 장의 처리 과정은 [ARCHITECTURE.md](ARCHITECTURE.md)에 그림과 함께 있다.
 
 | 파일 | 하는 일 |
 |---|---|
@@ -123,4 +123,5 @@ git push origin v0.1.0
 - **로그는 영어로.** 오류와 알림처럼 화면에도 나오고 로그에도 남는 글은 `t(…)` 대신 `text!("한국어", "English")`로 만들어 `Text`로 넘긴다. 화면에는 고른 언어로, 로그에는 영어로 나온다. `t(…)`로 만든 `String`은 그 순간의 언어로 굳어서 로그에 한글이 남는다. 로그에만 쓰는 글은 처음부터 영어로 적는다.
 - **문서는 두 언어로.** `README.md`(한국어)를 고치면 `README.en.md`(영어)도, `docs/ko/`의 쪽을 고치면 `docs/en/`의 같은 쪽도 같이 고친다. 테스트(`tests/docs.rs`)가 링크·그림·앵커와 두 언어의 쪽 구성을 확인하고, AI 모델의 출처는 `docs/*/ai-models.md` 두 파일 모두에서 확인한다. 단축키를 바꾸면 `src/ui.rs`의 `SHORTCUTS`와 `getting-started.md`의 단축키 표를 같이 고친다 (이것도 테스트가 확인한다).
 - **모델은 고정해서.** 새 모델을 더할 때는 출처(릴리스 태그나 커밋)와 SHA-256을 `scripts/fetch-models.sh`와 `scripts/fetch-models.ps1`에 똑같이 고정하고, `docs/ko/ai-models.md`와 `docs/en/ai-models.md`에 적는다.
+- **구조 문서의 그림은 원본에서 뽑는다.** `ARCHITECTURE.md`의 그림을 고칠 때는 `assets/architecture/`의 `.mmd`(Mermaid)를 고치고 `scripts/render-diagrams.sh`로 옆의 `.svg`를 다시 만든다 (Node.js와 Chrome 필요. Ubuntu에서는 `PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome`을 주고 실행한다). 원본과 그림이 다르면 테스트(`tests/docs.rs`)가 실패한다. 코드의 구조를 바꾸면 이 문서도 같이 고친다.
 - **개인 사진은 올리지 않는다.** `DCIM/`은 깃이 무시한다.

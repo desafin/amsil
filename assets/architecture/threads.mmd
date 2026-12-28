@@ -1,0 +1,21 @@
+flowchart TD
+    ui["화면 스레드<br>그리기, App::handle"]
+
+    subgraph effects["Effect 하나에 스레드 하나: worker.rs"]
+        scan["폴더 탐색"]
+        thumbs["썸네일<br>사진 분류"]
+        preview["미리보기"]
+        original["보정 전 그림"]
+        export["내보내기"]
+    end
+
+    batch["작업 스레드 × 동시 장수: job.rs<br>한 스레드가 사진 한 장을 처음부터 끝까지"]
+    pool["rayon 풀: 코어 수만큼<br>행, 타일 단위 반복문"]
+    models["AI 모델: 잠금으로 한 번에 하나씩<br>노이즈 제거는 GPU<br>분류, 마스크, 피부는 CPU"]
+
+    ui <-- "Effect를 보내고<br>결과를 Action으로 받는다" --> effects
+    export --> batch
+    effects --> pool
+    effects -.-> models
+    batch --> pool
+    batch -.-> models

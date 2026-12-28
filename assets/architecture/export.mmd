@@ -1,0 +1,18 @@
+flowchart TD
+    start("Effect::Export")
+    plan["계획: export::run<br>메모리 한도 = 남은 메모리의 70%<br>동시 장수 = 코어 수, 한도 ÷ 한 장 예상치, 사진 수 중 가장 작은 값<br>인코더 스레드 = 코어 수 ÷ 동시 장수"]
+    next{{"다음 사진"}}
+    exists{{"출력 파일이 이미 있나"}}
+    skip["건너뜀"]
+    reserve["메모리 예약: Budget::acquire<br>자리가 날 때까지 기다린다"]
+    convert["변환: export::convert"]
+    release["예약 반납"]
+    done("끝: 완료, 건너뜀, 실패 수를 알린다")
+    monitor["도는 동안: export.rs의 Monitor<br>0.2초마다 진행률과 남은 시간<br>1초마다 CPU, 메모리, GPU 사용량<br>남은 메모리가 10% 아래면 한 장씩만 시작"]
+
+    start --> plan --> next
+    next -- "있음" --> exists
+    next -- "없음, 취소, 디스크 가득" --> done
+    exists -- "있고 덮어쓰지 않음" --> skip --> next
+    exists -- "없음" --> reserve --> convert --> release --> next
+    plan -.-> monitor

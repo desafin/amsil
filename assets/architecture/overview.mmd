@@ -1,0 +1,35 @@
+flowchart TD
+    main["main.rs<br>인자가 없으면 창, 있으면 명령행 도구"]
+
+    subgraph screen["화면"]
+        gui["gui.rs<br>창을 띄우고 셋을 잇는다"]
+        ui["ui.rs<br>그리기: egui"]
+        app["app.rs<br>상태와 동작"]
+        worker["worker.rs<br>백그라운드 작업"]
+        gui --> ui
+        gui --> app
+        gui --> worker
+    end
+
+    cli["cli.rs<br>명령행 인자와 출력"]
+
+    subgraph convert["변환: 화면과 명령행이 같은 코드를 쓴다"]
+        export["export.rs<br>사진 한 장의 변환 과정"]
+        job["job.rs<br>여러 장 동시 실행, 메모리 예산"]
+        export --> job
+    end
+
+    subgraph steps["처리 단계: 파일과 바깥 라이브러리"]
+        direction LR
+        read["RAW 읽기<br>raw.rs · rcd.rs<br>capture.rs<br>rawler"]
+        ai["AI 모델<br>gpu.rs · denoise.rs<br>mask.rs · skin.rs<br>ONNX Runtime"]
+        look["현상과 보정<br>develop.rs · edit.rs<br>lut.rs · frame.rs"]
+        encode["인코딩<br>heif.rs · jpeg.rs<br>libheif + x265<br>image"]
+        read ~~~ ai ~~~ look ~~~ encode
+    end
+
+    main --> screen
+    main --> cli
+    worker --> convert
+    cli --> convert
+    convert --> steps

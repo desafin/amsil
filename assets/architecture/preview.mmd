@@ -1,0 +1,26 @@
+flowchart TD
+    start("Effect::Preview")
+    loaded{{"이 사진을 이미 읽어 두었나"}}
+    saved{{"저장된 미리보기가 있고<br>사진과 보정이 그대로인가"}}
+    show1[/"저장된 미리보기를 보여 준다"/]
+    decode["RAW 읽기"]
+    half["절반 크기로 바로 현상<br>디모자익, 노이즈 제거, 캡처 샤픈 없이"]
+    show2[/"거친 미리보기를 보여 준다"/]
+    read["디모자익 또는 노이즈 제거"]
+    sharpen["캡처 샤픈<br>값이 같으면 다시 하지 않는다"]
+    areas["마스크와 피부 영역<br>모델 결과는 사진에 붙여 두고 다시 쓴다"]
+    shown{{"먼저 보여 준 그림이 있나"}}
+    small[/"1200px로 줄인 그림을 현상해 보여 준다"/]
+    full["원본 크기로 현상"]
+    show3[/"미리보기를 보여 준다"/]
+    store["다음에 쓰도록 저장: cache.rs"]
+
+    start --> loaded
+    loaded -- "예" --> sharpen
+    loaded -- "아니오" --> saved
+    saved -- "예" --> show1 --> read
+    saved -- "아니오" --> decode --> half --> show2 --> read
+    read --> sharpen --> areas --> shown
+    shown -- "없음" --> small --> full
+    shown -- "있음" --> full
+    full --> show3 --> store

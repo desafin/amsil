@@ -63,6 +63,7 @@ cd amsil-*-linux-x86_64
 | [명령행 도구](docs/ko/cli.md) | 폴더 변환 및 전체 옵션 |
 | [AI 모델과 출처](docs/ko/ai-models.md) | 모델, 출처, 라이선스 및 내려받기 정보 |
 | [소스 빌드](BUILD.md) | 개발 환경과 빌드 방법 |
+| [구조](ARCHITECTURE.md) | 코드가 나뉜 방식과 사진 한 장의 처리 과정 (그림 포함) |
 | [오픈소스 고지](THIRD-PARTY.md) | 배포물에 포함된 오픈소스 구성요소 |
 
 자주 쓰는 단축키 ([전체 표](docs/ko/getting-started.md#단축키)):

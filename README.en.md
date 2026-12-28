@@ -63,6 +63,7 @@ Originals are never changed; edits are saved to the project file as you make the
 | [Command line](docs/en/cli.md) | Folder conversion and all options |
 | [AI models and sources](docs/en/ai-models.md) | Models, sources, licences and downloads |
 | [Build from source](BUILD.md) | Development setup and build instructions (Korean) |
+| [Architecture](ARCHITECTURE.md) | How the code is divided and how one photo is processed, with diagrams (Korean) |
 | [Third-party notices](THIRD-PARTY.md) | Open-source components included in the release |
 
 Most-used shortcuts ([full table](docs/en/getting-started.md#shortcuts)):

@@ -1,0 +1,15 @@
+flowchart LR
+    user("사용자")
+
+    subgraph frame["화면 스레드: 한 프레임"]
+        draw["ui::draw<br>상태를 읽어 그린다"]
+        handle["App::handle<br>상태를 바꾼다"]
+        draw -- "Action" --> handle
+        handle -. "상태" .-> draw
+    end
+
+    workers["Workers::run<br>스레드에서 실행한다"]
+
+    user --> draw
+    handle -- "Effect" --> workers
+    workers -- "Action" --> handle

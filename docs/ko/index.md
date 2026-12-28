@@ -14,4 +14,4 @@
 | [명령행 도구](cli.md) | 창 없이 폴더를 변환하는 방법과 전체 옵션 |
 | [AI 모델과 출처](ai-models.md) | AI 기능이 쓰는 모델, 출처, 라이선스, 내려받기 |
 
-소스에서 빌드하는 방법은 [BUILD.md](../../BUILD.md)에 있다.
+소스에서 빌드하는 방법은 [BUILD.md](../../BUILD.md)에, 코드의 구조는 [ARCHITECTURE.md](../../ARCHITECTURE.md)에 있다.

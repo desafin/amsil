@@ -14,4 +14,4 @@ Amsil imports folders of camera RAW photos, adjusts them in batches and exports 
 | [Command line](cli.md) | Converting folders without the window, and all options |
 | [AI models and sources](ai-models.md) | The models the AI features use, sources, licences, downloads |
 
-How to build from source is in [BUILD.md](../../BUILD.md) (Korean).
+How to build from source is in [BUILD.md](../../BUILD.md), and how the code is structured is in [ARCHITECTURE.md](../../ARCHITECTURE.md) (both Korean).

@@ -1,0 +1,46 @@
+flowchart TD
+    subgraph read["1. 읽기: 센서 값에서 카메라 RGB로"]
+        direction LR
+        decode["RAW 읽기<br>raw.rs, rawler"]
+        choice{{"노이즈 제거"}}
+        rcd["RCD 디모자익<br>rcd.rs"]
+        nind["AI 노이즈 제거<br>denoise.rs, gpu.rs"]
+        mix["강도만큼<br>RCD와 섞는다"]
+        capture["캡처 샤픈<br>capture.rs"]
+        decode --> choice
+        choice -- "끔" --> rcd --> capture
+        choice -- "켬" --> nind --> mix --> capture
+    end
+
+    subgraph develop["2. 현상: 카메라 RGB에서 sRGB로 (develop.rs)"]
+        direction LR
+        wb["화이트밸런스<br>색온도, 틴트"]
+        matrix["색행렬<br>Rec.2020으로"]
+        tone["노출<br>톤 곡선"]
+        colour["색 보정<br>edit.rs, Oklab"]
+        spatial["선명도, 샤픈<br>비네팅"]
+        gamma["sRGB 감마"]
+        wb --> matrix --> tone --> colour --> spatial --> gamma
+    end
+
+    subgraph finish["3. 마무리: sRGB 그림에"]
+        direction LR
+        lut["LUT<br>lut.rs"]
+        orient["바로 세우기"]
+        masks["마스크<br>mask.rs"]
+        skin["피부 보정<br>skin.rs"]
+        frame["프레임<br>frame.rs"]
+        lut --> orient --> masks --> skin --> frame
+    end
+
+    subgraph write["4. 쓰기"]
+        direction LR
+        format{{"형식"}}
+        heif["HEIF: 10비트 HEVC 4:2:0<br>heif.rs, libheif + x265"]
+        jpeg["JPEG: 8비트 4:4:4<br>jpeg.rs"]
+        file["임시 파일에 쓰고<br>이름을 바꾼다"]
+        format -- "HEIF" --> heif --> file
+        format -- "JPEG" --> jpeg --> file
+    end
+
+    read --> develop --> finish --> write

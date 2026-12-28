@@ -1,6 +1,7 @@
 //! Checks the READMEs and the user guide: every relative link and image points at a file that
 //! exists, every `#anchor` matches a heading, the Korean and English guides have the same pages, and
-//! everything linked is shipped in the release bundle (`scripts/package.sh`).
+//! everything linked is shipped in the release bundle (`scripts/package.sh`). Also checks that the
+//! diagrams of the architecture notes were drawn from the sources next to them.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -9,12 +10,14 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The Markdown files a reader sees: the READMEs, the build notes and the guide in both languages.
+/// The Markdown files a reader sees: the READMEs, the build and architecture notes, and the guide in
+/// both languages.
 fn documents() -> Vec<PathBuf> {
     let mut files = vec![
         root().join("README.md"),
         root().join("README.en.md"),
         root().join("BUILD.md"),
+        root().join("ARCHITECTURE.md"),
     ];
     for language in ["ko", "en"] {
         files.extend(
@@ -194,6 +197,70 @@ fn every_shipped_document_exists() {
     for path in shipped() {
         assert!(root().join(&path).exists(), "{}", path.display());
     }
+}
+
+/// The Mermaid source as `scripts/render-diagrams.sh` writes it into the picture it draws.
+fn embedded(source: &str) -> String {
+    let escaped = source
+        .trim_end_matches('\n')
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!("<metadata>\n{escaped}\n</metadata>")
+}
+
+/// The diagrams in `ARCHITECTURE.md` are pictures (so they show in any viewer), drawn from the
+/// Mermaid sources next to them. A source edited without drawing its picture again fails here.
+#[test]
+fn diagrams_are_drawn_from_their_sources() {
+    let folder = "assets/architecture";
+    let document = std::fs::read_to_string(root().join("ARCHITECTURE.md")).unwrap();
+    let mut problems = Vec::new();
+    let mut sources = 0;
+    for entry in std::fs::read_dir(root().join(folder)).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        match path.extension().and_then(|extension| extension.to_str()) {
+            Some("mmd") => {
+                sources += 1;
+                let source = std::fs::read_to_string(&path).unwrap();
+                let Ok(picture) = std::fs::read_to_string(path.with_extension("svg")) else {
+                    problems.push(format!("{name}: no picture drawn from it"));
+                    continue;
+                };
+                if !picture.contains(&embedded(&source)) {
+                    problems.push(format!("{name}: changed since its picture was drawn"));
+                }
+                // Labels drawn as HTML inside the picture show only in web browsers.
+                if picture.contains("<foreignObject") {
+                    problems.push(format!("{name}: its picture has HTML labels"));
+                }
+            }
+            Some("svg") => {
+                if !path.with_extension("mmd").exists() {
+                    problems.push(format!("{name}: has no source"));
+                }
+                if !document.contains(&format!("({folder}/{name})")) {
+                    problems.push(format!("{name}: not shown in ARCHITECTURE.md"));
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(sources > 0, "no diagram sources in {folder}");
+    assert!(
+        problems.is_empty(),
+        "\n{}\nDraw the pictures again with scripts/render-diagrams.sh",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn the_source_written_into_a_picture_is_escaped() {
+    assert_eq!(
+        embedded("a --> b & c\n\n"),
+        "<metadata>\na --&gt; b &amp; c\n</metadata>"
+    );
 }
 
 #[test]
