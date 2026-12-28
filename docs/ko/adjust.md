@@ -16,7 +16,7 @@
 
 ## 프리셋 만들기
 
-프리셋은 TOML 파일 하나다. `~/.config/amsil/presets/`에 넣으면 기본 프리셋 뒤에 나타난다.
+프리셋은 TOML 파일 하나다. `~/.config/amsil/presets/`(Windows는 `%APPDATA%\amsil\presets\`)에 넣으면 기본 프리셋 뒤에 나타난다.
 
 ```toml
 name = "따뜻한 오후"

@@ -8,7 +8,6 @@
 //! English side is recorded.
 
 use crate::lang::{self, Lang, t};
-use std::ffi::OsString;
 use std::fmt::Display;
 use std::fs::File;
 use std::io::Write;
@@ -87,16 +86,7 @@ static LOGGER: Mutex<Option<Logger>> = Mutex::new(None);
 
 /// Location of the log file.
 pub fn path() -> PathBuf {
-    path_from(|key| std::env::var_os(key))
-}
-
-fn path_from(var: impl Fn(&str) -> Option<OsString>) -> PathBuf {
-    let state = var("XDG_STATE_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".local/state")))
-        .unwrap_or_default();
-    state.join("amsil/log.txt")
+    crate::dirs::dir(crate::dirs::Kind::State).join("log.txt")
 }
 
 /// Opens the log file and sets it up to record the reason if the program crashes. Called once at
@@ -244,29 +234,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(now.contains("새로") && !now.contains("옛 기록"), "{now}");
         assert!(old.contains("옛 기록") && old.contains("이어서") && !old.contains("더 옛 기록"));
-    }
-
-    #[test]
-    fn the_log_lives_in_the_state_folder() {
-        let vars = |pairs: &'static [(&str, &str)]| {
-            move |key: &str| {
-                pairs
-                    .iter()
-                    .find(|(name, _)| *name == key)
-                    .map(|(_, value)| std::ffi::OsString::from(value))
-            }
-        };
-        assert_eq!(
-            path_from(vars(&[("HOME", "/home/me")])),
-            PathBuf::from("/home/me/.local/state/amsil/log.txt")
-        );
-        assert_eq!(
-            path_from(vars(&[
-                ("HOME", "/home/me"),
-                ("XDG_STATE_HOME", "/data/state")
-            ])),
-            PathBuf::from("/data/state/amsil/log.txt")
-        );
     }
 
     #[test]

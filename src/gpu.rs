@@ -109,16 +109,19 @@ impl Denoiser {
 /// Location of the denoising model inside the model folder.
 pub const DENOISE_MODEL: &str = "rawdenoise-nind/model_bayer.onnx";
 
+/// The script that downloads the models, as the release bundle names it on this system.
+pub const FETCH_SCRIPT: &str = if cfg!(windows) {
+    "fetch-models.cmd"
+} else {
+    "fetch-models.sh"
+};
+
 /// Folder that holds the models. Can be changed with `AMSIL_MODELS`.
 pub fn model_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("AMSIL_MODELS") {
         return dir.into();
     }
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
-        .unwrap_or_default();
-    data.join("amsil/models")
+    crate::dirs::dir(crate::dirs::Kind::Data).join("models")
 }
 
 /// Model for tests. Not in the repository (fetch it with `scripts/fetch-models.sh`); tests that

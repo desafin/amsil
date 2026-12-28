@@ -336,11 +336,7 @@ impl Config {
 
     /// Location of the settings file.
     pub fn path() -> PathBuf {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-            .unwrap_or_default();
-        base.join("amsil/config.toml")
+        crate::dirs::dir(crate::dirs::Kind::Config).join("config.toml")
     }
 }
 

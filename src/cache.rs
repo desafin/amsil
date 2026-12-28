@@ -5,7 +5,6 @@
 
 use crate::Result;
 use crate::preview::Pixels;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -20,16 +19,7 @@ pub const MAX_BYTES: u64 = 1 << 30;
 
 /// Folder of the saved previews.
 pub fn dir() -> PathBuf {
-    dir_from(|key| std::env::var_os(key))
-}
-
-fn dir_from(var: impl Fn(&str) -> Option<OsString>) -> PathBuf {
-    let cache = var("XDG_CACHE_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .unwrap_or_default();
-    cache.join("amsil/previews")
+    crate::dirs::dir(crate::dirs::Kind::Cache).join("previews")
 }
 
 /// Where one photo's preview is kept, and what it must have been made from.
@@ -312,25 +302,5 @@ mod tests {
             "down to 80% of the limit"
         );
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_cache_folder_follows_the_xdg_setting() {
-        let var = |pairs: &'static [(&str, &str)]| {
-            move |key: &str| {
-                pairs
-                    .iter()
-                    .find(|(name, _)| *name == key)
-                    .map(|(_, value)| OsString::from(value))
-            }
-        };
-        assert_eq!(
-            dir_from(var(&[("HOME", "/home/u")])),
-            Path::new("/home/u/.cache/amsil/previews")
-        );
-        assert_eq!(
-            dir_from(var(&[("HOME", "/home/u"), ("XDG_CACHE_HOME", "/c")])),
-            Path::new("/c/amsil/previews")
-        );
     }
 }

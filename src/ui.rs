@@ -4090,7 +4090,7 @@ mod tests {
             let folder = screen.dir.join("건물");
             std::fs::create_dir_all(&folder).unwrap();
             for file in ["DSC04551.ARW", "DSC04551.JPG"] {
-                std::os::unix::fs::symlink(source.with_file_name(file), folder.join(file)).unwrap();
+                crate::link_file(&source.with_file_name(file), &folder.join(file));
             }
             handle(Action::NewProject(screen.dir.join("건물.amsil")));
             screen.import_folder(folder.clone());
@@ -4179,7 +4179,7 @@ mod tests {
         let folder = screen.dir.join(album);
         std::fs::create_dir_all(&folder).unwrap();
         for name in chosen {
-            std::os::unix::fs::symlink(source.join(name), folder.join(name)).unwrap();
+            crate::link_file(&source.join(name), &folder.join(name));
         }
         handle(Action::NewProject(
             screen.dir.join(format!("{album}.amsil")),

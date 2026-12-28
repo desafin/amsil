@@ -22,6 +22,10 @@ serde = { version = "1", features = ["derive"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 toml = "1"
 
+[target.'cfg(windows)'.dependencies]
+# The user's language, and letting go of the console window when the program runs as a window.
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_System_Console"] }
+
 [dev-dependencies]
 egui_kittest = { version = "0.37", features = ["wgpu"] }
 

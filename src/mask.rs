@@ -210,12 +210,13 @@ pub fn missing() -> Option<Text> {
         return None;
     }
     let dir = dir.display();
+    let script = crate::gpu::FETCH_SCRIPT;
     Some(text!(
         format!(
-            "마스크 모델이 없습니다: {dir}\nfetch-models.sh를 실행해 받으세요 (실행 파일 옆이나 저장소의 scripts 폴더에 있습니다)."
+            "마스크 모델이 없습니다: {dir}\n{script}를 실행해 받으세요 (실행 파일 옆이나 저장소의 scripts 폴더에 있습니다)."
         ),
         format!(
-            "The mask model is missing: {dir}\nRun fetch-models.sh to download it (next to the program, or in the scripts folder of the repository)."
+            "The mask model is missing: {dir}\nRun {script} to download it (next to the program, or in the scripts folder of the repository)."
         ),
     ))
 }

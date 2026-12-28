@@ -16,3 +16,22 @@ jobs:
       # The Rust version is set by rust-toolchain.toml.
       - run: cargo build --locked
       - run: cargo test --locked
+
+  windows:
+    runs-on: windows-latest
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}\vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
+    steps:
+      - uses: actions/checkout@v4
+      # libheif with the x265 encoder, linked into the executable. Built once and kept between runs.
+      - uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-libheif-hevc-2026.07.29-${{ hashFiles('scripts/windows-triplets/*', 'scripts/windows-deps.ps1') }}
+      - name: HEIF libraries (vcpkg)
+        shell: pwsh
+        run: scripts/windows-deps.ps1
+      # The Rust version is set by rust-toolchain.toml.
+      - run: cargo build --locked
+      - run: cargo test --locked

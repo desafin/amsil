@@ -628,8 +628,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("amsil-test-folder-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("in/sub")).unwrap();
-        std::os::unix::fs::symlink(&sample, dir.join("in/a.ARW")).unwrap();
-        std::os::unix::fs::symlink(&sample, dir.join("in/sub/b.ARW")).unwrap();
+        crate::link_file(&sample, &dir.join("in/a.ARW"));
+        crate::link_file(&sample, &dir.join("in/sub/b.ARW"));
         std::fs::write(dir.join("in/notes.txt"), "RAW가 아닌 파일").unwrap();
         let args = Args {
             input: dir.join("in"),
@@ -849,7 +849,7 @@ mod tests {
             std::env::temp_dir().join(format!("amsil-test-folder-jpeg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("in")).unwrap();
-        std::os::unix::fs::symlink(&sample, dir.join("in/a.ARW")).unwrap();
+        crate::link_file(&sample, &dir.join("in/a.ARW"));
         let mut args = args(&["--format=jpeg", "--no-capture", "in", "out"]).unwrap();
         (args.input, args.output) = (dir.join("in"), dir.join("out"));
 

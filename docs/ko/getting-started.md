@@ -4,7 +4,7 @@
 
 ## 릴리스 묶음 실행
 
-[릴리스 페이지](https://github.com/desafin/amsil/releases)에서 `amsil-<버전>-linux-x86_64.tar.gz`를 받아 풀고 실행한다.
+[릴리스 페이지](https://github.com/desafin/amsil/releases)에서 묶음을 받아 풀고 실행한다. Linux는 `amsil-<버전>-linux-x86_64.tar.gz`, Windows는 `amsil-<버전>-windows-x86_64.zip`이다 ([Windows](#windows)는 아래에 따로 적었다).
 
 ```sh
 tar xf amsil-*-linux-x86_64.tar.gz
@@ -32,11 +32,23 @@ cd amsil-*-linux-x86_64
 - `--prefix DIR`로 다른 곳에 설치하고, `--dry-run`으로 무엇을 할지만 볼 수 있다.
 - `~/.local/bin`이 `PATH`에 없으면 메뉴에서 실행하거나 `~/.local/bin/amsil`로 실행한다.
 
-64비트 Linux용이며 Ubuntu 24.04 이상 또는 비슷한 시기의 배포판을 권장한다. Windows와 macOS는 지원하지 않는다.
+64비트 Linux용 묶음은 Ubuntu 24.04 이상 또는 비슷한 시기의 배포판을 권장한다.
+
+### Windows
+
+1. `amsil-<버전>-windows-x86_64.zip`을 푼다 (마우스 오른쪽 → 압축 풀기). 폴더는 어디에 두어도 된다.
+2. 선택 사항: 폴더 안의 `fetch-models.cmd`를 두 번 눌러 AI 모델을 받는다 (약 420MB).
+3. `amsil.exe`를 두 번 눌러 실행한다.
+
+- 설치 프로그램은 없다. 푼 폴더가 곧 프로그램이므로 `amsil.exe`의 바로 가기를 만들어 두면 편하다. 지울 때는 폴더를 지운다. 설정과 AI 모델이 놓이는 곳은 [파일이 놓이는 곳](files.md#파일이-놓이는-곳)에 있다.
+- 처음 실행하면 "Windows의 PC 보호" 창이 뜰 수 있다. 실행 파일에 서명이 없어서 나오는 경고다. [추가 정보] → [실행]을 누르면 열린다.
+- `amsil.exe` 옆의 `.dll` 파일은 프로그램이 쓰는 라이브러리다. 함께 두어야 한다.
+- 명령 프롬프트나 PowerShell에서 `amsil.exe`에 인자를 주면 [명령행 도구](cli.md)로 쓸 수 있다.
+- 64비트 Windows용이며 Windows 11에서 확인했다. macOS는 지원하지 않는다.
 
 ## 첫 변환
 
-1. `./amsil`을 실행하고 **[새 프로젝트]** 로 프로젝트 파일(`이름.amsil`)을 만든다.
+1. 암실을 실행하고 **[새 프로젝트]** 로 프로젝트 파일(`이름.amsil`)을 만든다.
 2. **[폴더 가져오기]** 로 RAW가 든 폴더를 고른다. 왼쪽에 사진 목록이 뜬다.
 3. 사진을 누르면 가운데에 미리보기가 나온다. 오른쪽에서 **프리셋**을 누른다.
 4. 아래쪽에서 **[출력 폴더…]** 와 형식(HEIF 또는 JPEG)을 정하고 **[전체 내보내기]** 를 누른다.

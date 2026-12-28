@@ -4,13 +4,15 @@
 
 [한국어](README.md) | **English**
 
-A Linux photo developer that batch-processes camera RAW files and exports compact 10-bit HEIF (HEVC), or JPEG that opens everywhere.
+A photo developer for Linux and Windows that batch-processes camera RAW files and exports compact 10-bit HEIF (HEVC), or JPEG that opens everywhere.
 
 ![The Amsil workspace: photo list on the left, preview in the middle, presets and adjustment panels on the right](assets/screenshots/workspace.en.jpg)
 
 ## Quick start
 
-Download `amsil-<version>-linux-x86_64.tar.gz` from the [releases page](https://github.com/desafin/amsil/releases), extract it, and run it.
+Download the bundle from the [releases page](https://github.com/desafin/amsil/releases), extract it, and run it.
+
+**Linux** (`amsil-<version>-linux-x86_64.tar.gz`)
 
 ```sh
 tar xf amsil-*-linux-x86_64.tar.gz
@@ -20,7 +22,13 @@ cd amsil-*-linux-x86_64
 ./install.sh        # or install it: application menu and an amsil command (~/.local, this user only)
 ```
 
-For 64-bit Linux; Ubuntu 24.04 or a similarly recent distribution is recommended. Windows and macOS are not supported. Basic processing and export work without downloading the AI models.
+**Windows** (`amsil-<version>-windows-x86_64.zip`)
+
+1. Extract the zip (right-click → Extract All).
+2. Optional: double-click `fetch-models.cmd` to download the AI models (about 420 MB).
+3. Double-click `amsil.exe`. ([About the warning on the first run](docs/en/getting-started.md#windows))
+
+For 64-bit Linux (Ubuntu 24.04 or a similarly recent distribution is recommended) and 64-bit Windows (checked on Windows 11). macOS is not supported. Basic processing and export work without downloading the AI models.
 
 From there everything happens in the app. **[Help]** (F1) at the top walks you through the first steps.
 

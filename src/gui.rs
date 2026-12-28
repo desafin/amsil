@@ -120,11 +120,16 @@ impl Env for Dialogs {
             .pick_file()
     }
 
-    // ponytail: opens with xdg-open on Linux. Add the Windows command when Windows is supported.
     fn open_log(&mut self) -> String {
         let path = crate::log::path();
         let shown = path.display();
-        match std::process::Command::new("xdg-open").arg(&path).spawn() {
+        // The program that opens a file with whatever the system uses for its type.
+        let opener = if cfg!(windows) {
+            "explorer"
+        } else {
+            "xdg-open"
+        };
+        match std::process::Command::new(opener).arg(&path).spawn() {
             Ok(mut viewer) => {
                 // Wait on it so the finished process does not linger.
                 std::thread::spawn(move || viewer.wait());

@@ -5,6 +5,7 @@ mod cli;
 mod credits;
 mod denoise;
 mod develop;
+mod dirs;
 mod edit;
 mod export;
 mod frame;
@@ -59,6 +60,7 @@ fn main() -> std::process::ExitCode {
 
     // Run without arguments to open the window.
     if std::env::args_os().len() <= 1 {
+        release_own_console();
         return match gui::run() {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(e) => {
@@ -104,6 +106,34 @@ fn main() -> std::process::ExitCode {
             eprintln!("{}: {e}", t("실패", "Failed"));
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+/// On Windows the program is a console program, so that it can be used from the command line. When
+/// it is started as a window (from the start menu or by double-clicking), Windows opens a console
+/// window just for it: close that one. A console the program was typed into is left alone.
+fn release_own_console() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+        let mut processes = [0u32; 2];
+        // How many programs share this console. One means it is ours alone.
+        if unsafe { GetConsoleProcessList(processes.as_mut_ptr(), 2) } == 1 {
+            unsafe { FreeConsole() };
+        }
+    }
+}
+
+/// Makes `link` stand for the file `original` (tests arrange photo folders out of the sample
+/// photos this way, without copying them where that can be avoided).
+#[cfg(test)]
+pub fn link_file(original: &std::path::Path, link: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(original, link).unwrap();
+    // Symbolic links need a privilege on Windows.
+    #[cfg(not(unix))]
+    if std::fs::hard_link(original, link).is_err() {
+        std::fs::copy(original, link).unwrap();
     }
 }
 

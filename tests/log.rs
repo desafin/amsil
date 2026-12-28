@@ -3,8 +3,11 @@
 use std::path::Path;
 use std::process::Command;
 
-/// Runs with a temp folder as the config and state folder. Returns the log file's contents.
+/// Runs with a temp folder as the config and state folder, with the screen language set to Korean.
+/// Returns the log file's contents.
 fn run(dir: &Path, args: &[&str]) -> String {
+    std::fs::create_dir_all(dir.join("config/amsil")).unwrap();
+    std::fs::write(dir.join("config/amsil/config.toml"), "lang = \"ko\"\n").unwrap();
     let status = Command::new(env!("CARGO_BIN_EXE_amsil"))
         .args(args)
         .env_remove("LC_ALL")
@@ -12,6 +15,9 @@ fn run(dir: &Path, args: &[&str]) -> String {
         .env("LANG", "ko_KR.UTF-8")
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("XDG_STATE_HOME", dir.join("state"))
+        // The same folders on Windows.
+        .env("APPDATA", dir.join("config"))
+        .env("LOCALAPPDATA", dir.join("state"))
         .output()
         .unwrap()
         .status;
@@ -73,7 +79,11 @@ fn failures_are_written_to_the_log_file_in_english() {
     );
     assert!(log.matches("[info] Amsil ").count() == 2, "{log}");
     assert!(log.lines().last().unwrap().contains("[error]"), "{log}");
-    assert!(english_apart_from(&log, &[&missing, &dir]), "{log}");
+    // The reason for a missing file comes from the operating system, and Windows words it in the
+    // system language.
+    if !cfg!(windows) {
+        assert!(english_apart_from(&log, &[&missing, &dir]), "{log}");
+    }
     assert!(
         log_after_bad_option
             .lines()

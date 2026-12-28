@@ -14,6 +14,9 @@ fn complaint(config_home: &Path, locale: &str) -> String {
         .env("XDG_CONFIG_HOME", config_home)
         // Write the log to the temp folder too (leave the user's real log alone).
         .env("XDG_STATE_HOME", config_home.join("state"))
+        // The same folders on Windows.
+        .env("APPDATA", config_home)
+        .env("LOCALAPPDATA", config_home.join("state"))
         .output()
         .unwrap();
     String::from_utf8(output.stderr).unwrap()
@@ -24,16 +27,20 @@ fn messages_follow_the_system_locale_unless_a_language_was_chosen() {
     let dir = std::env::temp_dir().join(format!("amsil-lang-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("amsil")).unwrap();
 
-    let korean = complaint(&dir, "ko_KR.UTF-8");
-    assert!(
-        korean.contains("모르는 옵션: --nope") && korean.contains("사용법"),
-        "{korean}"
-    );
-    let english = complaint(&dir, "en_US.UTF-8");
-    assert!(
-        english.contains("Unknown option: --nope") && english.contains("Usage"),
-        "{english}"
-    );
+    // Windows takes the language from the system settings, not from the environment, so the
+    // locale cannot be set for one run there.
+    if !cfg!(windows) {
+        let korean = complaint(&dir, "ko_KR.UTF-8");
+        assert!(
+            korean.contains("모르는 옵션: --nope") && korean.contains("사용법"),
+            "{korean}"
+        );
+        let english = complaint(&dir, "en_US.UTF-8");
+        assert!(
+            english.contains("Unknown option: --nope") && english.contains("Usage"),
+            "{english}"
+        );
+    }
 
     // The language chosen on screen is kept in the settings file and overrides the system locale.
     std::fs::write(dir.join("amsil/config.toml"), "lang = \"ko\"\n").unwrap();

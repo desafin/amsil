@@ -14,7 +14,7 @@ AI 기능 네 가지는 모두 **다른 사람들이 만들어 공개한 모델�
 | 피부 보정 | MediaPipe selfie multiclass 256×256 | Google | Apache-2.0 | 16MB |
 
 - 모델은 모두 **이 컴퓨터 안에서만** 돈다. 사진이 밖으로 나가지 않는다.
-- 모델 파일은 저장소와 릴리스 묶음에 들어 있지 않다. `fetch-models.sh`가 아래에 적은 고정된 위치에서 받아 SHA-256을 확인한 뒤 `~/.local/share/amsil/models`에 둔다. 체크섬이 다르면 설치하지 않는다.
+- 모델 파일은 저장소와 릴리스 묶음에 들어 있지 않다. `fetch-models.sh`(Windows는 `fetch-models.cmd`)가 아래에 적은 고정된 위치에서 받아 SHA-256을 확인한 뒤 `~/.local/share/amsil/models`(Windows는 `%LOCALAPPDATA%\amsil\models`)에 둔다. 체크섬이 다르면 설치하지 않는다.
 - 모델이 없으면 그 기능만 꺼지고 나머지는 그대로 동작한다.
 
 ### 노이즈 제거: RawNIND UtNet2

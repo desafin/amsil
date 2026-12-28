@@ -4,16 +4,20 @@
 
 ## 파일이 놓이는 곳
 
-| 무엇 | 위치 |
-|---|---|
-| 프로젝트 | 직접 정한 곳의 `이름.amsil` 파일 하나 |
-| 설정 (언어, 밝기 모드, 최근 프로젝트) | `~/.config/amsil/config.toml` |
-| 직접 만든 프리셋 | `~/.config/amsil/presets/*.toml` |
-| AI 모델 | `~/.local/share/amsil/models/` (`AMSIL_MODELS`로 바꿀 수 있다) |
-| 로그 | `~/.local/state/amsil/log.txt` |
-| 저장된 미리보기 | `~/.cache/amsil/previews/` (사진마다 작은 그림 하나. 지워도 된다) |
-| 설치한 프로그램 (`install.sh`) | `~/.local/lib/amsil/`, 명령은 `~/.local/bin/amsil`, 메뉴 항목은 `~/.local/share/applications/amsil.desktop`, 아이콘은 `~/.local/share/icons/hicolor/` |
-| 스크린샷 (F12) | 프로젝트 파일 옆의 `스크린샷` 폴더 (영어 화면에서는 `screenshots`). 프로젝트를 열지 않았을 때는 `~/.config/amsil/` 안에 만든다 |
+| 무엇 | Linux | Windows |
+|---|---|---|
+| 프로젝트 | 직접 정한 곳의 `이름.amsil` 파일 하나 | 같다 |
+| 설정 (언어, 밝기 모드, 최근 프로젝트) | `~/.config/amsil/config.toml` | `%APPDATA%\amsil\config.toml` |
+| 직접 만든 프리셋 | `~/.config/amsil/presets/*.toml` | `%APPDATA%\amsil\presets\*.toml` |
+| AI 모델 | `~/.local/share/amsil/models/` | `%LOCALAPPDATA%\amsil\models\` |
+| 로그 | `~/.local/state/amsil/log.txt` | `%LOCALAPPDATA%\amsil\log.txt` |
+| 저장된 미리보기 (사진마다 작은 그림 하나. 지워도 된다) | `~/.cache/amsil/previews/` | `%LOCALAPPDATA%\amsil\cache\previews\` |
+| 설치한 프로그램 | `install.sh`가 `~/.local/lib/amsil/`에 둔다. 명령은 `~/.local/bin/amsil`, 메뉴 항목은 `~/.local/share/applications/amsil.desktop`, 아이콘은 `~/.local/share/icons/hicolor/` | 설치하지 않는다. zip을 푼 폴더가 프로그램이다 |
+| 스크린샷 (F12) | 프로젝트 파일 옆의 `스크린샷` 폴더 (영어 화면에서는 `screenshots`). 프로젝트를 열지 않았을 때는 설정 폴더 안에 만든다 | 같다 |
+
+- AI 모델의 위치는 환경 변수 `AMSIL_MODELS`로 바꿀 수 있다.
+- Windows의 `%APPDATA%`는 보통 `C:\Users\이름\AppData\Roaming`, `%LOCALAPPDATA%`는 `C:\Users\이름\AppData\Local`이다. 탐색기 주소 칸에 `%LOCALAPPDATA%\amsil`을 그대로 넣으면 열린다.
+- 아래부터는 Linux의 위치로 적는다. Windows에서는 이 표의 위치로 읽으면 된다.
 
 ## 저장된 미리보기
 
@@ -42,7 +46,7 @@
 ## 알아 둘 것
 
 - Sony DSLR-A900의 ARW로만 확인했다. RAW 읽기는 rawler가 하므로 rawler가 지원하는 다른 Bayer 센서 카메라도 읽을 수 있지만 확인하지는 않았다. 색은 A900의 카메라 JPEG에 맞춰 두었다.
-- Linux 전용이다.
+- Linux와 Windows에서 돈다. macOS는 지원하지 않는다.
 - 화면의 언어를 고른 적이 없으면 시스템 언어를 따른다 (한국어 로캘이면 한국어, 그 밖에는 영어).
 
 [← 사용 안내](index.md)

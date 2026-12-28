@@ -33,7 +33,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'NOTES'
-          A ready-to-run bundle for 64-bit Linux (Ubuntu 24.04 or newer, or a distribution of similar age).
+          Ready-to-run bundles for 64-bit Linux and 64-bit Windows.
+
+          **Linux** (Ubuntu 24.04 or newer, or a distribution of similar age)
 
           ```
           tar xf amsil-*-linux-x86_64.tar.gz
@@ -42,7 +44,36 @@ jobs:
           ./amsil
           ```
 
+          **Windows** (the zip is added a little after the Linux bundle): extract `amsil-*-windows-x86_64.zip`, double-click `fetch-models.cmd` to download the AI models (once, about 420MB), then double-click `amsil.exe`. The program is not signed, so the first run may show "Windows protected your PC": choose More info, then Run anyway.
+
           See the [README](https://github.com/desafin/amsil#readme) for what the program does, how to use it, and where the AI models come from.
           NOTES
           gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.tar.gz.sha256 \
             --title "Amsil $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
+
+  # The Windows bundle is added to the release the Linux job made.
+  windows:
+    needs: release
+    runs-on: windows-latest
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}\vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-libheif-hevc-2026.07.29-${{ hashFiles('scripts/windows-triplets/*', 'scripts/windows-deps.ps1') }}
+      - name: HEIF libraries (vcpkg)
+        shell: pwsh
+        run: scripts/windows-deps.ps1
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked
+      - name: Bundle
+        shell: pwsh
+        run: scripts/package.ps1 target\release dist
+      - name: Add to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$env:GITHUB_REF_NAME" (Get-Item dist\*.zip) (Get-Item dist\*.zip.sha256)

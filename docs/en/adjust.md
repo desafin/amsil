@@ -16,7 +16,7 @@ When you import photos, each one is classified as food, portrait, landscape, nig
 
 ## Making your own preset
 
-A preset is a single TOML file. Put it in `~/.config/amsil/presets/` and it appears after the built-in presets.
+A preset is a single TOML file. Put it in `~/.config/amsil/presets/` (`%APPDATA%\amsil\presets\` on Windows) and it appears after the built-in presets.
 
 ```toml
 name = "Warm afternoon"

@@ -1243,11 +1243,19 @@ impl Open {
     /// Appends the folder's photos to the list and returns requests to make their thumbnails.
     fn add_photos(&mut self, folder: usize, files: Vec<PathBuf>) -> Effect {
         let first = self.photos.len();
-        self.photos.extend(files.iter().map(|file| Photo {
-            folder,
-            relative: file.to_string_lossy().into_owned(),
-            thumbnail: None,
-            guess: None,
+        self.photos.extend(files.iter().map(|file| {
+            Photo {
+                folder,
+                // Always with `/`, whatever the system uses: a project made on Windows opens on Linux
+                // and the other way round.
+                relative: file
+                    .iter()
+                    .map(|part| part.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+                thumbnail: None,
+                guess: None,
+            }
         }));
         Effect::Thumbnails(
             (first..self.photos.len())

@@ -4,16 +4,20 @@
 
 ## Where files go
 
-| What | Where |
-|---|---|
-| Project | A single `name.amsil` file, wherever you put it |
-| Settings (language, light/dark mode, recent projects) | `~/.config/amsil/config.toml` |
-| Your own presets | `~/.config/amsil/presets/*.toml` |
-| AI models | `~/.local/share/amsil/models/` (change it with `AMSIL_MODELS`) |
-| Log | `~/.local/state/amsil/log.txt` |
-| Saved previews | `~/.cache/amsil/previews/` (one small picture per photo; safe to delete) |
-| Installed program (`install.sh`) | `~/.local/lib/amsil/`, the command `~/.local/bin/amsil`, menu entry `~/.local/share/applications/amsil.desktop`, icons in `~/.local/share/icons/hicolor/` |
-| Screenshots (F12) | A `screenshots` folder next to the project file (`스크린샷` in the Korean interface). With no project open, it is made in `~/.config/amsil/` |
+| What | Linux | Windows |
+|---|---|---|
+| Project | A single `name.amsil` file, wherever you put it | The same |
+| Settings (language, light/dark mode, recent projects) | `~/.config/amsil/config.toml` | `%APPDATA%\amsil\config.toml` |
+| Your own presets | `~/.config/amsil/presets/*.toml` | `%APPDATA%\amsil\presets\*.toml` |
+| AI models | `~/.local/share/amsil/models/` | `%LOCALAPPDATA%\amsil\models\` |
+| Log | `~/.local/state/amsil/log.txt` | `%LOCALAPPDATA%\amsil\log.txt` |
+| Saved previews (one small picture per photo; safe to delete) | `~/.cache/amsil/previews/` | `%LOCALAPPDATA%\amsil\cache\previews\` |
+| Installed program | `install.sh` puts it in `~/.local/lib/amsil/`, with the command `~/.local/bin/amsil`, menu entry `~/.local/share/applications/amsil.desktop`, icons in `~/.local/share/icons/hicolor/` | Not installed: the folder extracted from the zip is the program |
+| Screenshots (F12) | A `screenshots` folder next to the project file (`스크린샷` in the Korean interface). With no project open, it is made in the settings folder | The same |
+
+- The AI model folder can be changed with the `AMSIL_MODELS` environment variable.
+- On Windows, `%APPDATA%` is usually `C:\Users\name\AppData\Roaming` and `%LOCALAPPDATA%` is `C:\Users\name\AppData\Local`. Typing `%LOCALAPPDATA%\amsil` into the File Explorer address bar opens it.
+- The rest of this page gives the Linux locations; on Windows, read them as the ones in this table.
 
 ## Saved previews
 
@@ -42,7 +46,7 @@ So that you can find out what went wrong when something does, Amsil records what
 ## Good to know
 
 - Tested only with ARW files from a Sony DSLR-A900. RAW reading is done by rawler, so other Bayer-sensor cameras that rawler supports can be read as well, but they have not been tested. Colours are tuned to match the A900's in-camera JPEGs.
-- Linux only.
+- Runs on Linux and Windows. macOS is not supported.
 - If you have never picked a language, the interface follows the system language (Korean for a Korean locale, English otherwise).
 
 [← Guide](index.md)

@@ -4,7 +4,7 @@
 
 ## Running the release bundle
 
-Download `amsil-<version>-linux-x86_64.tar.gz` from the [releases page](https://github.com/desafin/amsil/releases), extract it, and run it.
+Download the bundle from the [releases page](https://github.com/desafin/amsil/releases), extract it, and run it. For Linux it is `amsil-<version>-linux-x86_64.tar.gz`; for Windows, `amsil-<version>-windows-x86_64.zip` ([Windows](#windows) is covered below).
 
 ```sh
 tar xf amsil-*-linux-x86_64.tar.gz
@@ -32,11 +32,23 @@ You can run Amsil straight from the unpacked folder, but `./install.sh` puts it 
 - `--prefix DIR` installs somewhere else; `--dry-run` only shows what would happen.
 - If `~/.local/bin` is not in your `PATH`, start Amsil from the menu or run `~/.local/bin/amsil`.
 
-For 64-bit Linux; Ubuntu 24.04 or a similarly recent distribution is recommended. Windows and macOS are not supported.
+For the 64-bit Linux bundle, Ubuntu 24.04 or a similarly recent distribution is recommended.
+
+### Windows
+
+1. Extract `amsil-<version>-windows-x86_64.zip` (right-click → Extract All). The folder can live anywhere.
+2. Optional: double-click `fetch-models.cmd` in the folder to download the AI models (about 420 MB).
+3. Double-click `amsil.exe`.
+
+- There is no installer. The extracted folder is the program, so make a shortcut to `amsil.exe` if you like; to remove Amsil, delete the folder. Where the settings and AI models are kept is listed in [Where files go](files.md#where-files-go).
+- The first run may show a "Windows protected your PC" window, because the program is not signed. Choose [More info] → [Run anyway].
+- The `.dll` files next to `amsil.exe` are libraries the program uses. Keep them together.
+- From Command Prompt or PowerShell, `amsil.exe` with arguments works as the [command-line tool](cli.md).
+- For 64-bit Windows; checked on Windows 11. macOS is not supported.
 
 ## First conversion
 
-1. Run `./amsil` and create a project file (`name.amsil`) with **[New project]**.
+1. Start Amsil and create a project file (`name.amsil`) with **[New project]**.
 2. Pick a folder of RAW files with **[Import folder]**. The photo list appears on the left.
 3. Click a photo to preview it in the middle. On the right, click a **preset**.
 4. At the bottom, set the **[Output folder…]** and the format (HEIF or JPEG), and click **[Export all]**.

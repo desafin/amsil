@@ -14,7 +14,7 @@ All four AI features use **models that other people made and published, as they 
 | Skin retouch | MediaPipe selfie multiclass 256×256 | Google | Apache-2.0 | 16 MB |
 
 - The models run **only on your computer**. Your photos never leave it.
-- The model files are not in the repository or the release archive. `fetch-models.sh` downloads them from the fixed locations listed below, checks their SHA-256, and puts them in `~/.local/share/amsil/models`. If a checksum does not match, the file is not installed.
+- The model files are not in the repository or the release archive. `fetch-models.sh` (`fetch-models.cmd` on Windows) downloads them from the fixed locations listed below, checks their SHA-256, and puts them in `~/.local/share/amsil/models` (`%LOCALAPPDATA%\amsil\models` on Windows). If a checksum does not match, the file is not installed.
 - If a model is missing, only that feature is switched off. Everything else works as usual.
 
 ### Noise reduction: RawNIND UtNet2

@@ -117,13 +117,24 @@ impl std::fmt::Display for Text {
 
 impl std::error::Error for Text {}
 
-/// The system language. Checks `LC_ALL`, `LC_MESSAGES`, `LANG` in that order, per POSIX rules.
-// ponytail: only looks at environment variables. On Windows, which lacks them, this becomes
-// English. Switch to the system API when Windows is supported.
+/// The system language. On Linux checks `LC_ALL`, `LC_MESSAGES`, `LANG` in that order, per POSIX
+/// rules. On Windows asks the system for the user's language.
 pub fn system() -> Lang {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+        // LOCALE_NAME_MAX_LENGTH is 85.
+        let mut name = [0u16; 85];
+        let length = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
+        // The length counts the closing zero. 0 means it failed.
+        let name = String::from_utf16_lossy(&name[..(length.max(1) - 1) as usize]);
+        from_locale(&name)
+    }
+    #[cfg(not(windows))]
     system_from(|key| std::env::var(key).ok())
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn system_from(var: impl Fn(&str) -> Option<String>) -> Lang {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
@@ -132,9 +143,10 @@ fn system_from(var: impl Fn(&str) -> Option<String>) -> Lang {
         .map_or(Lang::En, |locale| from_locale(&locale))
 }
 
-/// The language of a locale name (`ko_KR.UTF-8` etc.). Anything not Korean counts as English.
+/// The language of a locale name (`ko_KR.UTF-8`, or `ko-KR` on Windows). Anything not Korean
+/// counts as English.
 fn from_locale(locale: &str) -> Lang {
-    if locale.split(['_', '.', '@']).next() == Some("ko") {
+    if locale.split(['_', '-', '.', '@']).next() == Some("ko") {
         Lang::Ko
     } else {
         Lang::En
@@ -147,7 +159,14 @@ mod tests {
 
     #[test]
     fn only_korean_locales_get_korean() {
-        for locale in ["ko_KR.UTF-8", "ko", "ko_KR", "ko.UTF-8", "ko_KR@hangul"] {
+        for locale in [
+            "ko_KR.UTF-8",
+            "ko",
+            "ko_KR",
+            "ko.UTF-8",
+            "ko_KR@hangul",
+            "ko-KR",
+        ] {
             assert_eq!(from_locale(locale), Lang::Ko, "{locale}");
         }
         for locale in ["en_US.UTF-8", "C", "POSIX", "", "ja_JP.UTF-8", "kok_IN"] {

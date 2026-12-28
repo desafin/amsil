@@ -4,13 +4,15 @@
 
 **한국어** | [English](README.en.md)
 
-카메라 RAW 사진을 한꺼번에 보정해 용량이 작은 HEIF(HEVC 10-bit)나 어디서나 보이는 JPEG로 내보내는 Linux용 사진 현상 프로그램입니다.
+카메라 RAW 사진을 한꺼번에 보정해 용량이 작은 HEIF(HEVC 10-bit)나 어디서나 보이는 JPEG로 내보내는 사진 현상 프로그램입니다. Linux와 Windows에서 씁니다.
 
 ![암실의 작업 화면: 왼쪽에 사진 목록, 가운데에 미리보기, 오른쪽에 프리셋과 보정 패널](assets/screenshots/workspace.jpg)
 
 ## 빠른 시작
 
-[릴리스 페이지](https://github.com/desafin/amsil/releases)에서 `amsil-<버전>-linux-x86_64.tar.gz`를 받아 풀고 실행합니다.
+[릴리스 페이지](https://github.com/desafin/amsil/releases)에서 묶음을 받아 풀고 실행합니다.
+
+**Linux** (`amsil-<버전>-linux-x86_64.tar.gz`)
 
 ```sh
 tar xf amsil-*-linux-x86_64.tar.gz
@@ -20,7 +22,13 @@ cd amsil-*-linux-x86_64
 ./install.sh        # 또는 설치: 프로그램 메뉴와 amsil 명령 (~/.local, 지금 사용자만)
 ```
 
-64비트 Linux용이며 Ubuntu 24.04 이상 또는 비슷한 시기의 배포판을 권장합니다. Windows와 macOS는 지원하지 않습니다. AI 모델을 받지 않아도 기본 현상과 내보내기는 쓸 수 있습니다.
+**Windows** (`amsil-<버전>-windows-x86_64.zip`)
+
+1. zip을 풉니다 (마우스 오른쪽 → 압축 풀기).
+2. 선택 사항: `fetch-models.cmd`를 두 번 눌러 AI 모델을 받습니다 (약 420MB).
+3. `amsil.exe`를 두 번 눌러 실행합니다. ([처음 실행할 때 나오는 경고](docs/ko/getting-started.md#windows))
+
+64비트 Linux(Ubuntu 24.04 이상 또는 비슷한 시기의 배포판 권장)와 64비트 Windows(Windows 11에서 확인)에서 씁니다. macOS는 지원하지 않습니다. AI 모델을 받지 않아도 기본 현상과 내보내기는 쓸 수 있습니다.
 
 그다음은 모두 프로그램 안에서 합니다. 위쪽의 **[도움말]**(F1)이 첫 단계를 안내합니다.
 
