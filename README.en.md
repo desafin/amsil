@@ -35,7 +35,8 @@ Originals are never changed; edits are saved to the project file as you make the
 
 ## Features
 
-- **Compact output:** in one test, 309 24-megapixel photos (11 GB of RAW) exported to about 840 MB of HEIF. ([Quality](docs/en/export.md#quality))
+- **Compact output:** in one test, 309 24-megapixel photos (11 GB of RAW) exported to about 840 MB of HEIF. ([Quality](docs/en/export.md#quality-heif))
+- **JPEG export:** photos for the web or for places such as Discord, which cannot preview HEIF, can be exported as JPEG. ([Format](docs/en/export.md#format))
 - **Batch processing:** uses CPU cores and adjusts the number of simultaneous jobs to available memory. ([Export](docs/en/export.md#export-selected-and-export-all), [Command line](docs/en/cli.md))
 - **Quick adjustments:** apply presets, compare before and after, or get preset suggestions based on image content. ([Adjustments](docs/en/adjust.md), [Preset suggestions](docs/en/adjust.md#preset-suggestions))
 - **RAW sharpness:** capture sharpening brings back detail comparable to the camera's JPEG. ([Sharpening and noise](docs/en/sharpen-denoise.md))

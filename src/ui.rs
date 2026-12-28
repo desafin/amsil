@@ -6,6 +6,7 @@ use crate::app::{
 };
 use crate::capture::CaptureView;
 use crate::credits::{self, Credit, Feature};
+use crate::export::Format;
 use crate::frame::{Frame, Layout as Shape};
 use crate::job::{describe_remaining, describe_resources};
 use crate::lang::{self, Lang, Text, t};
@@ -730,16 +731,60 @@ fn resources(report: &ReportView) -> String {
     )
 }
 
-/// What the chosen quality means, in a word. Based on file sizes measured on a 24-megapixel photo.
-fn quality_hint(quality: u8) -> &'static str {
-    match quality {
-        ..=60 => t("권장 범위", "Recommended"),
-        61..=75 => t("용량이 2~3배", "2–3× the size"),
-        _ => t(
+/// What the chosen quality means, in a word. Based on file sizes measured on 24-megapixel photos.
+fn quality_hint(format: Format, quality: u8) -> &'static str {
+    match (format, quality) {
+        (Format::Heif, ..=60) => t("권장 범위", "Recommended"),
+        (Format::Heif, 61..=75) => t("용량이 2~3배", "2–3× the size"),
+        (Format::Heif, _) => t(
             "16MB를 넘으면 자동으로 낮춤",
             "Lowered automatically above 16 MB",
         ),
+        (Format::Jpeg, ..=85) => t("용량이 90의 2/3~3/4", "⅔–¾ the size at 90"),
+        (Format::Jpeg, 86..=92) => t("권장 범위", "Recommended"),
+        (Format::Jpeg, 93..=97) => t("용량이 1.5배", "1.5× the size"),
+        (Format::Jpeg, _) => t("용량이 3~4배", "3–4× the size"),
     }
+}
+
+/// The long explanation of the quality slider, for the chosen format.
+fn quality_guide(format: Format) -> &'static str {
+    match format {
+        Format::Heif => t(
+            "55를 권장합니다 (JPEG 90 수준의 화질).\n\
+             75면 용량이 55의 2~3배가 되어 카메라 JPEG보다 커집니다.\n\
+             그보다 높이면, 16MB를 넘는 사진은 열지 못하는 뷰어가 있어 품질을 자동으로 낮춥니다. \
+             낮추는 만큼 다시 인코딩하므로 오래 걸립니다.\n\
+             95 이상은 결과가 같습니다.",
+            "55 is recommended (about the quality of JPEG 90).\n\
+             At 75 files are 2–3 times the size at 55, larger than the camera JPEG.\n\
+             Above that, photos over 16 MB cannot be opened by some viewers, so their quality is \
+             lowered automatically. Each step down is another encode, so it takes longer.\n\
+             95 and above give the same result.",
+        ),
+        Format::Jpeg => t(
+            "90을 권장합니다 (HEIF 55와 비슷한 화질). 2,400만 화소 사진이 6~11MB입니다.\n\
+             80이면 용량이 90의 2/3쯤입니다. 올릴 곳에 용량 제한이 있으면 낮추세요.\n\
+             95는 90의 1.5배, 100은 3~4배(22~37MB)입니다.",
+            "90 is recommended (about the quality of HEIF 55). A 24-megapixel photo comes to \
+             6–11 MB.\n\
+             At 80 files are about two thirds the size at 90. Go lower if the place you upload to \
+             limits file size.\n\
+             95 is 1.5 times the size at 90, and 100 is 3–4 times (22–37 MB).",
+        ),
+    }
+}
+
+/// What each export format is good for.
+fn format_guide() -> &'static str {
+    t(
+        "HEIF: 용량이 작고 10bit입니다. 웹 브라우저와 디스코드 같은 메신저는 미리보기를 \
+         보여 주지 못합니다.\n\
+         JPEG: 어디서나 보입니다. 비슷한 화질에서 용량이 HEIF의 약 2배이고 8bit입니다.",
+        "HEIF: small files, 10-bit. Web browsers and chat programs such as Discord cannot show \
+         a preview of it.\n\
+         JPEG: shown everywhere. About twice the size of HEIF at similar quality, and 8-bit.",
+    )
 }
 
 fn export_bar(ui: &mut egui::Ui, open: &Open, view: &mut View, actions: &mut Vec<Action>) {
@@ -760,20 +805,23 @@ fn export_bar(ui: &mut egui::Ui, open: &Open, view: &mut View, actions: &mut Vec
             None => ui.weak(t("아직 정하지 않음", "Not chosen yet")),
         };
         ui.separator();
-        let mut quality = view.quality.unwrap_or(open.project.export.quality);
+        let format = open.project.export.format;
+        ui.label(t("형식", "Format")).on_hover_text(format_guide());
+        for choice in Format::ALL {
+            let button = ui
+                .add_enabled(
+                    !exporting,
+                    egui::Button::selectable(choice == format, choice.name()),
+                )
+                .on_hover_text(format_guide());
+            if button.clicked() && choice != format {
+                view.quality = None;
+                actions.push(Action::SetFormat(choice));
+            }
+        }
+        let mut quality = view.quality.unwrap_or(open.project.export.quality());
         // Let quality go all the way up, and say next to it what each value costs.
-        let guide = t(
-            "55를 권장합니다 (JPEG 90 수준의 화질).\n\
-             75면 용량이 55의 2~3배가 되어 카메라 JPEG보다 커집니다.\n\
-             그보다 높이면, 16MB를 넘는 사진은 열지 못하는 뷰어가 있어 품질을 자동으로 낮춥니다. \
-             낮추는 만큼 다시 인코딩하므로 오래 걸립니다.\n\
-             95 이상은 결과가 같습니다.",
-            "55 is recommended (about the quality of JPEG 90).\n\
-             At 75 files are 2–3 times the size at 55, larger than the camera JPEG.\n\
-             Above that, photos over 16 MB cannot be opened by some viewers, so their quality is \
-             lowered automatically. Each step down is another encode, so it takes longer.\n\
-             95 and above give the same result.",
-        );
+        let guide = quality_guide(format);
         // Name the slider (screen readers and tests find it by this name).
         let slider = ui
             .add_enabled(
@@ -785,7 +833,7 @@ fn export_bar(ui: &mut egui::Ui, open: &Open, view: &mut View, actions: &mut Vec
         // Keep the short hint from splitting over two lines (if space runs out, it moves whole to
         // the next line).
         ui.add(
-            egui::Label::new(RichText::new(quality_hint(quality)).weak())
+            egui::Label::new(RichText::new(quality_hint(format, quality)).weak())
                 .wrap_mode(egui::TextWrapMode::Extend),
         )
         .on_hover_text(guide);
@@ -3475,7 +3523,9 @@ mod tests {
     fn hanja_and_kana_are_drawn_on_screen_not_boxes() {
         let ctx = egui::Context::default();
         install_fonts(&ctx);
-        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        ctx.run_ui(Default::default(), |_| {})
+            .textures_delta
+            .clear();
         let text = "寫眞 あカ 东京";
         let galley = ctx.fonts_mut(|fonts| {
             let id = egui::FontId::proportional(14.0);
@@ -3800,6 +3850,38 @@ mod tests {
                 .quality,
             100
         );
+    }
+
+    #[test]
+    fn the_export_format_is_picked_on_the_export_bar_and_the_quality_hint_follows_it() {
+        let screen = Screen::with_photos("format");
+        let mut harness = screen.harness();
+        harness.run_steps(3);
+        let export = || {
+            let app = screen.app.borrow();
+            app.open.as_ref().unwrap().project.export.clone()
+        };
+        assert_eq!(export().format, Format::Heif);
+
+        harness.get_by_label("JPEG").click();
+        harness.run_steps(3);
+        assert_eq!(export().format, Format::Jpeg);
+        // JPEG has its own scale: 90 is its default and its recommended value.
+        assert_eq!(export().quality(), 90);
+        harness.get_by_label("권장 범위");
+        for (quality, hint) in [
+            (80, "용량이 90의 2/3~3/4"),
+            (95, "용량이 1.5배"),
+            (100, "용량이 3~4배"),
+        ] {
+            screen.app.borrow_mut().handle(Action::SetQuality(quality));
+            harness.run_steps(3);
+            harness.get_by_label(hint);
+        }
+
+        harness.get_by_label("HEIF").click();
+        harness.run_steps(3);
+        assert_eq!((export().format, export().quality()), (Format::Heif, 55));
     }
 
     #[test]

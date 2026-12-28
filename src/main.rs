@@ -11,6 +11,7 @@ mod gpu;
 mod gui;
 mod heif;
 mod job;
+mod jpeg;
 mod lang;
 mod log;
 mod lut;

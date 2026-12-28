@@ -2,7 +2,7 @@
 
 use crate::capture::Capture;
 use crate::edit::Params;
-use crate::export::{self, Look, Photo, Report, Settings};
+use crate::export::{self, Format, Look, Photo, Report, Settings};
 use crate::frame::{Frame, Layout};
 use crate::lang::{Text, t, text};
 use crate::{Result, job, preset};
@@ -38,8 +38,10 @@ pub struct Args {
     frame: Option<Frame>,
     /// Skin smoothing strength (0–1). 0 turns it off.
     skin: f32,
-    /// Output quality.
-    quality: u8,
+    /// Output format. When not given, the output file name decides (folders get HEIF).
+    format: Option<Format>,
+    /// Output quality. When not given, the format's default.
+    quality: Option<u8>,
     /// Capture sharpening.
     pub capture: Capture,
 }
@@ -47,9 +49,10 @@ pub struct Args {
 /// Usage text.
 pub fn usage() -> &'static str {
     t(
-        "사용법: amsil [옵션] <입력 RAW> <출력.heic>
+        "사용법: amsil [옵션] <입력 RAW> <출력.heic 또는 출력.jpg>
         amsil [옵션] <입력 폴더> <출력 폴더>     하위 폴더까지 전부 변환
 옵션:
+  --format=형식        출력 형식: heif(기본) 또는 jpeg. 한 장일 때는 출력 파일의 확장자가 정한다
   --denoise[=강도]     AI 노이즈 제거 (강도 0~1, 생략하면 1)
   --preset=이름        프리셋 적용 (food, portrait, landscape, night, mono 또는 직접 만든 것).
                        auto면 사진마다 내용에 맞는 것을 고른다
@@ -59,7 +62,7 @@ pub fn usage() -> &'static str {
   --frame=모양         촬영 정보를 적은 프레임: band(아래 띠), border(테두리), 4:5 같은 비율
   --frame-black        프레임을 검은색으로 (기본은 흰색)
   --skin[=세기]        인물의 피부를 고르게 다듬는다 (실험 기능. 세기 0~1, 생략하면 0.5)
-  --quality=N          출력 품질 (40~100, 기본 55. 55가 JPEG 90 수준이다)
+  --quality=N          출력 품질 (40~100. 기본은 HEIF 55, JPEG 90이고 둘의 화질이 비슷하다)
   --overwrite          이미 있는 출력 파일도 다시 만든다 (기본은 건너뜀)
   --jobs=N             동시에 처리할 장수 (기본: CPU 코어 수)
   --memory=GB          사용할 메모리 한도 (기본: 남은 메모리의 70%)
@@ -69,9 +72,10 @@ pub fn usage() -> &'static str {
   --capture-threshold=T  대비 문턱 (0~2, 기본 0.4. 높을수록 뚜렷한 경계만. auto면 사진에서 구한다)
   --capture-corner=X   모서리로 갈수록 반경에 더하는 값 (-0.5~0.5, 기본 0)
   --capture-no-auto-stop  넘침이 생겨도 반복을 멈추지 않는다",
-        "Usage: amsil [options] <input RAW> <output.heic>
+        "Usage: amsil [options] <input RAW> <output.heic or output.jpg>
        amsil [options] <input folder> <output folder>     converts everything, subfolders included
 Options:
+  --format=FORMAT      output format: heif (default) or jpeg; for one photo the output file's extension decides
   --denoise[=LEVEL]    AI noise reduction (0 to 1; 1 when no level is given)
   --preset=NAME        apply a preset (food, portrait, landscape, night, mono, or one of your own);
                        auto picks the one that suits each photo
@@ -81,7 +85,7 @@ Options:
   --frame=LAYOUT       frame with the shooting info: band (strip below), border, or a ratio such as 4:5
   --frame-black        black frame (white by default)
   --skin[=AMOUNT]      even out skin in portraits (experimental; 0 to 1, 0.5 when no amount is given)
-  --quality=N          output quality (40 to 100, default 55; 55 is about JPEG 90)
+  --quality=N          output quality (40 to 100; default 55 for HEIF and 90 for JPEG, which look about the same)
   --overwrite          redo output files that already exist (skipped by default)
   --jobs=N             photos to process at once (default: number of CPU cores)
   --memory=GB          memory limit (default: 70% of the available memory)
@@ -100,7 +104,7 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> std::result::Resu
     let (mut lut, mut lut_strength) = (None, 1.0);
     let (mut layout, mut frame_black) = (None::<Layout>, false);
     let mut skin = 0.0;
-    let mut quality = export::QUALITY;
+    let (mut format, mut quality) = (None, None);
     let mut capture = Capture::default();
     let mut paths = Vec::new();
     for arg in args {
@@ -161,15 +165,18 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> std::result::Resu
             }
             ("--frame", Some(value)) => layout = Some(value.parse()?),
             ("--frame-black", None) => frame_black = true,
+            ("--format", Some(value)) => format = Some(value.parse()?),
             ("--quality", Some(value)) => {
-                quality = value
-                    .parse()
-                    .ok()
-                    .filter(|quality| export::QUALITY_RANGE.contains(quality))
-                    .ok_or(text!(
-                        "품질은 40에서 100 사이의 정수여야 합니다",
-                        "The quality must be a whole number from 40 to 100",
-                    ))?;
+                quality = Some(
+                    value
+                        .parse()
+                        .ok()
+                        .filter(|quality| export::QUALITY_RANGE.contains(quality))
+                        .ok_or(text!(
+                            "품질은 40에서 100 사이의 정수여야 합니다",
+                            "The quality must be a whole number from 40 to 100",
+                        ))?,
+                );
             }
             ("--skin", None) => skin = 0.5,
             ("--skin", Some(value)) => {
@@ -261,6 +268,7 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> std::result::Resu
             lut_strength,
             frame,
             skin,
+            format,
             quality,
             capture,
         }),
@@ -371,12 +379,13 @@ fn run_folder(
     }
     let inputs: Vec<PathBuf> = files.iter().map(|file| args.input.join(file)).collect();
     let params = params_for(args, &inputs)?;
+    let format = args.format.unwrap_or_default();
     let photos: Vec<Photo> = files
         .iter()
         .zip(params)
         .map(|(file, params)| Photo {
             input: args.input.join(file),
-            output: job::output_path(&args.output, file),
+            output: job::output_path(&args.output, file, format.extension()),
             denoise: args.denoise,
             params,
             lut: args.lut.clone().map(|file| (file, args.lut_strength)),
@@ -389,7 +398,7 @@ fn run_folder(
     let denoiser = load_denoiser(args.denoise > 0.0)?;
     let skin_finder = load_skin_finder(args.skin > 0.0)?;
     let settings = Settings {
-        quality: args.quality,
+        quality: args.quality.unwrap_or(format.default_quality()),
         overwrite: args.overwrite,
         jobs: args.jobs,
         memory_gb: args.memory_gb,
@@ -430,6 +439,23 @@ fn status_line(r: &Report) -> String {
 
 pub fn run(args: &Args) -> Result<()> {
     if !args.input.is_dir() {
+        // The file name decides the format, so a `--format` that disagrees is a mistake.
+        let format = Format::of(&args.output);
+        if args.format.is_some_and(|asked| asked != format) {
+            let (asked, name) = (args.format.unwrap().name(), format.name());
+            let output = args.output.display();
+            return Err(text!(
+                format!(
+                    "--format={asked}인데 출력 파일 이름({output})은 {name}입니다. \
+                     확장자를 .heic 또는 .jpg로 맞추세요"
+                ),
+                format!(
+                    "--format={asked}, but the output file name ({output}) means {name}. \
+                     Use a .heic or .jpg extension to match"
+                ),
+            )
+            .into());
+        }
         let denoiser = load_denoiser(args.denoise > 0.0)?;
         let denoise = denoiser.as_ref().map(|model| (model, args.denoise));
         let lut = args.lut.as_deref().map(crate::lut::Lut::load).transpose()?;
@@ -437,7 +463,7 @@ pub fn run(args: &Args) -> Result<()> {
         let warning = export::convert(
             &args.input,
             &args.output,
-            args.quality,
+            args.quality.unwrap_or(format.default_quality()),
             export::cores(),
             denoise,
             Look {
@@ -618,7 +644,8 @@ mod tests {
             lut_strength: 1.0,
             frame: None,
             skin: 0.0,
-            quality: export::QUALITY,
+            format: None,
+            quality: None,
             capture: Capture::off(),
         };
 
@@ -789,10 +816,62 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_format() {
+        assert_eq!(args(&["in", "out"]).unwrap().format, None);
+        assert_eq!(
+            args(&["--format=jpeg", "in", "out"]).unwrap().format,
+            Some(Format::Jpeg)
+        );
+        assert_eq!(
+            args(&["--format=heif", "in", "out"]).unwrap().format,
+            Some(Format::Heif)
+        );
+        assert!(args(&["--format=png", "in", "out"]).is_err());
+        assert!(args(&["--format", "in", "out"]).is_err());
+        assert!(usage().contains("--format"));
+    }
+
+    #[test]
+    fn a_format_that_disagrees_with_the_output_file_name_is_refused() {
+        let mut wrong = args(&["--format=jpeg", "/nonexistent/a.ARW", "b.heic"]).unwrap();
+        let error = run(&wrong).unwrap_err().to_string();
+        assert!(error.contains("--format"), "{error}");
+        // Agreeing is fine: it then fails later, on the missing input.
+        wrong.output = "b.jpg".into();
+        let error = run(&wrong).unwrap_err().to_string();
+        assert!(!error.contains("--format"), "{error}");
+    }
+
+    #[test]
+    fn a_folder_converts_to_jpeg_when_asked() {
+        let Some(sample) = sample_arw() else { return };
+        let dir =
+            std::env::temp_dir().join(format!("amsil-test-folder-jpeg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        std::os::unix::fs::symlink(&sample, dir.join("in/a.ARW")).unwrap();
+        let mut args = args(&["--format=jpeg", "--no-capture", "in", "out"]).unwrap();
+        (args.input, args.output) = (dir.join("in"), dir.join("out"));
+
+        let (outcome, warnings) = run_folder(&args, |_| {}).unwrap();
+        assert!(warnings.is_empty());
+        assert_eq!((outcome.done, outcome.failed.len()), (1, 0));
+        let bytes = std::fs::read(dir.join("out/a.jpg")).unwrap();
+        assert!(bytes.starts_with(&[0xFF, 0xD8]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn parses_the_quality() {
-        assert_eq!(args(&["in", "out"]).unwrap().quality, 55);
-        assert_eq!(args(&["--quality=90", "in", "out"]).unwrap().quality, 90);
-        assert_eq!(args(&["--quality=100", "in", "out"]).unwrap().quality, 100);
+        assert_eq!(args(&["in", "out"]).unwrap().quality, None);
+        assert_eq!(
+            args(&["--quality=90", "in", "out"]).unwrap().quality,
+            Some(90)
+        );
+        assert_eq!(
+            args(&["--quality=100", "in", "out"]).unwrap().quality,
+            Some(100)
+        );
         for bad in [
             "--quality=101",
             "--quality=10",

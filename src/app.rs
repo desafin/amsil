@@ -306,7 +306,9 @@ pub enum Action {
     /// stay).
     ResetLook,
     SetExportFolder(PathBuf),
+    /// Sets the quality of the chosen export format.
     SetQuality(u8),
+    SetFormat(export::Format),
     Export {
         only_selected: bool,
     },
@@ -948,7 +950,13 @@ impl App {
             }
             Action::SetQuality(quality) => {
                 let range = export::QUALITY_RANGE;
-                open.project.export.quality = quality.clamp(*range.start(), *range.end());
+                open.project
+                    .export
+                    .set_quality(quality.clamp(*range.start(), *range.end()));
+                open.save()?;
+            }
+            Action::SetFormat(format) => {
+                open.project.export.format = format;
                 open.save()?;
             }
             Action::Export { only_selected } => {
@@ -975,6 +983,7 @@ impl App {
                             output: crate::job::output_path(
                                 &out.join(&names[photo.folder]),
                                 Path::new(&photo.relative),
+                                open.project.export.format.extension(),
                             ),
                             denoise: open.edit(index).denoise,
                             params: open.params(index, &self.presets),
@@ -1365,7 +1374,7 @@ impl Open {
             quality: self
                 .project
                 .export
-                .quality
+                .quality()
                 .clamp(*export::QUALITY_RANGE.start(), *export::QUALITY_RANGE.end()),
             overwrite,
             ..export::Settings::default()
@@ -2954,6 +2963,42 @@ mod tests {
         assert_eq!(quality(&fx), 100);
         fx.app.handle(Action::SetQuality(3));
         assert_eq!(quality(&fx), 40);
+    }
+
+    #[test]
+    fn exporting_as_jpeg_names_the_files_jpg_and_uses_the_jpeg_quality() {
+        let mut fx = Fixture::with_photos("jpeg");
+        fx.app.handle(Action::SetExportFolder(fx.dir.join("결과")));
+        fx.app.handle(Action::SetQuality(60));
+        fx.app.handle(Action::SetFormat(export::Format::Jpeg));
+        assert_eq!(
+            fx.open().project.export.quality(),
+            export::JPEG_QUALITY,
+            "JPEG starts at its own default, not the HEIF value"
+        );
+        fx.app.handle(Action::SetQuality(95));
+
+        let effects = fx.app.handle(Action::Export {
+            only_selected: false,
+        });
+        let [Effect::Export { photos, settings }] = &effects[..] else {
+            panic!("{effects:?}")
+        };
+        assert!(
+            photos.iter().all(|photo| {
+                photo.output.extension().and_then(|ext| ext.to_str()) == Some("jpg")
+            })
+        );
+        assert_eq!(settings.quality, 95);
+
+        // Each format remembers its own quality, and the choice is saved in the project file.
+        let saved = Project::load(&fx.open().path).unwrap().export;
+        assert_eq!(
+            (saved.format, saved.quality, saved.jpeg_quality),
+            (export::Format::Jpeg, 60, 95)
+        );
+        fx.app.handle(Action::SetFormat(export::Format::Heif));
+        assert_eq!(fx.open().project.export.quality(), 60);
     }
 
     #[test]

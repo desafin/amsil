@@ -15,7 +15,20 @@ Inside the output folder, each imported folder gets a folder of the same name, a
 - During export, the progress bar and time left appear at the very bottom, and the window title shows the progress too. **[Cancel]** stops it.
 - When it finishes, it shows how many were done, skipped and failed, and why each failed file failed.
 
-## Quality
+## Format
+
+Pick **[HEIF]** or **[JPEG]** next to **Format** on the bottom bar. The choice is saved in the project file.
+
+| Format | Use it for | Notes |
+|---|---|---|
+| HEIF (default) | Keeping, viewing on devices that open HEIF | Small files, 10-bit |
+| JPEG | Uploading to the web and chat programs (Discord and the like) | Shown everywhere. About twice the size of HEIF at similar quality, and 8-bit |
+
+Web browsers and chat programs such as Discord cannot show a preview of a HEIF; they treat it as a file to download. Export photos for those places as JPEG.
+
+Each format remembers its own quality. The two use different scales: HEIF 55 and JPEG 90 look about the same.
+
+## Quality (HEIF)
 
 The default of 55 is recommended; it looks about as good as JPEG at 90. Here are the file sizes for two 24-megapixel photos (the camera's own JPEGs were 8.1 MB and 7.4 MB). They were measured before capture sharpening was added; the default capture sharpening makes files about 10% larger.
 
@@ -29,13 +42,30 @@ The default of 55 is recommended; it looks about as good as JPEG at 90. Here are
 
 - 95 and above all give the same result.
 
-## The 16 MB rule
+## Quality (JPEG)
+
+The default of 90 is recommended; it looks about as good as HEIF at 55. Here are the file sizes for two 24-megapixel photos (the same photos as HEIF at 55 were 3.2 MB and 5.8 MB).
+
+| Quality | Clean photo | Detailed photo |
+|---|---|---|
+| 70 | 3.0 MB | 5.8 MB |
+| 80 | 3.8 MB | 7.4 MB |
+| 85 | 4.5 MB | 8.7 MB |
+| 90 | 5.9 MB | 11.0 MB |
+| 95 | 9.2 MB | 16.5 MB |
+| 100 | 22.5 MB | 36.9 MB |
+
+- Lower the quality if the place you upload to limits file size. At 80 files are about two thirds the size at 90.
+- The 16 MB rule does not apply to JPEG. Files are saved at the quality you picked.
+
+## The 16 MB rule (HEIF)
 
 Some viewers (those based on libde265) cannot open a file whose image data is over 16 MB. So when it is over, Amsil encodes the photo again at a quality 10 lower, and tells you it did. Each step down is one more encode, so it takes that much longer.
 
 ## Output files
 
-- HEVC 4:2:0 10-bit, sRGB. The extension is `.heic`.
+- HEIF: HEVC 4:2:0 10-bit, sRGB. The extension is `.heic`.
+- JPEG: 4:4:4 8-bit, sRGB. The extension is `.jpg`.
 - Shooting info (EXIF) is carried over, and photos taken in portrait orientation are saved upright.
 
 [← Guide](index.md)

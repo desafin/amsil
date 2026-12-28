@@ -423,8 +423,8 @@ fn is_raw(path: &Path) -> bool {
 }
 
 /// Output path for an input's relative path. Mirrors the subfolder structure.
-pub fn output_path(out_dir: &Path, relative: &Path) -> PathBuf {
-    out_dir.join(relative).with_extension("heic")
+pub fn output_path(out_dir: &Path, relative: &Path, extension: &str) -> PathBuf {
+    out_dir.join(relative).with_extension(extension)
 }
 
 #[cfg(test)]
@@ -638,7 +638,11 @@ mod tests {
 
     #[test]
     fn output_keeps_the_folder_structure() {
-        let out = output_path(Path::new("/out"), Path::new("10161107/DSC04307.ARW"));
+        let out = output_path(
+            Path::new("/out"),
+            Path::new("10161107/DSC04307.ARW"),
+            "heic",
+        );
         assert_eq!(out, Path::new("/out/10161107/DSC04307.heic"));
     }
 
@@ -659,7 +663,7 @@ mod tests {
                 .iter()
                 .map(|i| Task {
                     input: i.into(),
-                    output: output_path(&dir, Path::new(i)),
+                    output: output_path(&dir, Path::new(i), "heic"),
                 })
                 .collect();
             Self {

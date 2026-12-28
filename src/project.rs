@@ -6,6 +6,7 @@
 use crate::Result;
 use crate::capture::Capture;
 use crate::edit::Params;
+use crate::export::Format;
 use crate::frame::Frame;
 use crate::lang::{t, text};
 use crate::mask::Mask;
@@ -31,7 +32,36 @@ pub struct Project {
 pub struct Export {
     /// Folder to export to. None if not chosen yet.
     pub folder: Option<PathBuf>,
+    /// HEIF quality.
     pub quality: u8,
+    /// File format to export to. Older files without this field read as HEIF.
+    #[serde(default)]
+    pub format: Format,
+    /// JPEG quality. Kept apart from `quality` because the two scales differ.
+    #[serde(default = "jpeg_quality")]
+    pub jpeg_quality: u8,
+}
+
+fn jpeg_quality() -> u8 {
+    crate::export::JPEG_QUALITY
+}
+
+impl Export {
+    /// The quality for the chosen format.
+    pub fn quality(&self) -> u8 {
+        match self.format {
+            Format::Heif => self.quality,
+            Format::Jpeg => self.jpeg_quality,
+        }
+    }
+
+    /// Sets the quality for the chosen format.
+    pub fn set_quality(&mut self, quality: u8) {
+        match self.format {
+            Format::Heif => self.quality = quality,
+            Format::Jpeg => self.jpeg_quality = quality,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -117,6 +147,8 @@ impl Default for Export {
         Self {
             folder: None,
             quality: crate::export::QUALITY,
+            format: Format::default(),
+            jpeg_quality: jpeg_quality(),
         }
     }
 }
@@ -339,6 +371,17 @@ mod tests {
             },
         );
         project
+    }
+
+    #[test]
+    fn a_project_file_from_before_jpeg_export_reads_as_heif() {
+        let export: Export = toml::from_str("quality = 60").unwrap();
+        assert_eq!(
+            (export.format, export.quality, export.jpeg_quality),
+            (Format::Heif, 60, crate::export::JPEG_QUALITY)
+        );
+        let export: Export = toml::from_str("quality = 60\nformat = \"jpeg\"").unwrap();
+        assert_eq!((export.format, export.quality()), (Format::Jpeg, 90));
     }
 
     #[test]

@@ -9,7 +9,8 @@ use crate::lang::{Text, t, text};
 use crate::lut::Lut;
 use crate::mask::{self, Low, Mask, Segmenter};
 use crate::skin::{self, SkinFinder};
-use crate::{Result, denoise, develop, heif, job, log, raw};
+use crate::{Result, denoise, develop, heif, job, jpeg, log, raw};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -19,8 +20,74 @@ use std::time::Instant;
 /// libheif quality value. Measured on A900 photos, 55 matches JPEG q90, and from 70 up files get
 /// larger than JPEG.
 pub const QUALITY: u8 = 55;
-/// Range of selectable quality.
+/// Range of selectable quality (both formats).
 pub const QUALITY_RANGE: std::ops::RangeInclusive<u8> = 40..=100;
+/// JPEG quality value. The HEIF default (55) was measured to match this.
+pub const JPEG_QUALITY: u8 = 90;
+
+/// Output file format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    /// HEVC 10-bit. Small, but browsers and chat programs mostly cannot show it.
+    #[default]
+    Heif,
+    /// 8-bit. Larger, but shown everywhere.
+    Jpeg,
+}
+
+impl Format {
+    pub const ALL: [Format; 2] = [Format::Heif, Format::Jpeg];
+
+    /// Extension of the output file.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::Heif => "heic",
+            Format::Jpeg => "jpg",
+        }
+    }
+
+    /// The format an output file is written in: JPEG for `.jpg`/`.jpeg` (any case), HEIF for
+    /// everything else.
+    pub fn of(output: &Path) -> Self {
+        let is_jpeg = output
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg"));
+        if is_jpeg { Format::Jpeg } else { Format::Heif }
+    }
+
+    /// The quality to use when none was chosen. The two formats have different scales.
+    pub fn default_quality(self) -> u8 {
+        match self {
+            Format::Heif => QUALITY,
+            Format::Jpeg => JPEG_QUALITY,
+        }
+    }
+
+    /// Name shown on screen and in the log.
+    pub fn name(self) -> &'static str {
+        match self {
+            Format::Heif => "HEIF",
+            Format::Jpeg => "JPEG",
+        }
+    }
+}
+
+impl std::str::FromStr for Format {
+    type Err = Text;
+
+    fn from_str(name: &str) -> std::result::Result<Self, Text> {
+        match name.to_ascii_lowercase().as_str() {
+            "heif" | "heic" => Ok(Format::Heif),
+            "jpeg" | "jpg" => Ok(Format::Jpeg),
+            _ => Err(text!(
+                format!("모르는 출력 형식: {name} (heif 또는 jpeg)"),
+                format!("Unknown output format: {name} (heif or jpeg)"),
+            )),
+        }
+    }
+}
 
 /// Estimated memory to process one photo (bytes per sensor pixel).
 // ponytail: constant set by measurement (at most 53 bytes/pixel per photo on the A900). If it is
@@ -58,9 +125,11 @@ impl Photo {
     }
 }
 
-/// Settings that apply to the whole batch.
+/// Settings that apply to the whole batch. The format is not here: each photo's output file name
+/// decides it (`Format::of`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
+    /// Quality on the scale of the format being written.
     pub quality: u8,
     /// Recreate output files that already exist.
     pub overwrite: bool,
@@ -433,8 +502,10 @@ pub fn render(
     })
 }
 
-/// Converts one RAW to HEIF. `progress` receives progress (0..1).
-/// Returns a message if there is something to report (when quality was lowered).
+/// Converts one RAW to HEIF, or to JPEG when `output` ends in `.jpg`/`.jpeg`. `quality` is on that
+/// format's scale. `progress` receives progress (0..1).
+/// Returns a message if there is something to report (when quality was lowered, or the shooting
+/// info was left out).
 pub fn convert(
     input: &Path,
     output: &Path,
@@ -446,22 +517,41 @@ pub fn convert(
 ) -> Result<Option<Text>> {
     let timing = Timing::start();
     let Rendered { image, exif } = render(input, denoise, look, progress)?;
-    let encoded = heif::encode(&image, quality, Some(&exif), encoder_threads)?;
+    let (bytes, warning) = match Format::of(output) {
+        Format::Heif => {
+            let encoded = heif::encode(&image, quality, Some(&exif), encoder_threads)?;
+            let warning = (encoded.quality < quality).then(|| {
+                let lowered = encoded.quality;
+                text!(
+                    format!("파일이 너무 커져서 품질을 {quality}에서 {lowered}(으)로 낮췄습니다"),
+                    format!(
+                        "The file got too large, so quality was lowered from {quality} to {lowered}"
+                    ),
+                )
+            });
+            (encoded.bytes, warning)
+        }
+        Format::Jpeg => {
+            let fits = jpeg::exif_fits(&exif);
+            let bytes = jpeg::encode(&image, quality, fits.then_some(&exif[..]))?;
+            let warning = (!fits).then(|| {
+                text!(
+                    "촬영 정보(EXIF)가 너무 커서 JPEG에 넣지 못했습니다",
+                    "The shooting info (EXIF) is too large for a JPEG and was left out",
+                )
+            });
+            (bytes, warning)
+        }
+    };
     timing.mark(t("인코딩", "encode"));
     progress(0.98);
 
     // Write to a temp file, then rename. A crash midway leaves no half-written output file.
     let mut tmp = output.as_os_str().to_owned();
     tmp.push(".tmp");
-    std::fs::write(&tmp, encoded.bytes)?;
+    std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, output)?;
-    Ok((encoded.quality < quality).then(|| {
-        let lowered = encoded.quality;
-        text!(
-            format!("파일이 너무 커져서 품질을 {quality}에서 {lowered}(으)로 낮췄습니다"),
-            format!("The file got too large, so quality was lowered from {quality} to {lowered}"),
-        )
-    }))
+    Ok(warning)
 }
 
 /// Logs the export result: failed photos and why, warnings, and a summary.
@@ -729,8 +819,9 @@ pub fn run(
     let (workers, encoder_threads) = plan(cores(), settings.jobs, limit, per_photo, tasks.len());
     let budget = job::Budget::new(limit, workers);
     let (count, quality) = (tasks.len(), settings.quality);
+    let format = Format::of(&tasks[0].output).name();
     log::info(format!(
-        "Export started: {count} photos ({workers} at a time, quality {quality})"
+        "Export started: {count} photos ({workers} at a time, {format} quality {quality})"
     ));
     let started = Instant::now();
     let warnings = Mutex::new(Vec::new());
@@ -1089,6 +1180,46 @@ mod tests {
     }
 
     /// Reads the output file and returns its per-channel means (0..255) and size.
+    #[test]
+    fn an_output_named_jpg_is_written_as_an_upright_jpeg_with_the_shooting_info() {
+        use image::ImageDecoder;
+        let Some(sample) = sample_arw() else { return };
+        let dir = std::env::temp_dir().join(format!("amsil-test-jpeg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let output = dir.join("out.JPG");
+
+        let params = Params::default();
+        let warning = convert(&sample, &output, 90, 4, None, bare(&params), &|_| {}).unwrap();
+        assert!(warning.is_none());
+
+        let file = std::io::BufReader::new(std::fs::File::open(&output).unwrap());
+        let mut decoder = image::codecs::jpeg::JpegDecoder::new(file).unwrap();
+        let (w, h) = decoder.dimensions();
+        let loaded = load(&sample, None, &Capture::off(), &|_| {}).unwrap();
+        let upright = loaded.develop(&loaded.cam, bare(&params), &Areas::default());
+        assert_eq!((w as usize, h as usize), (upright.width, upright.height));
+        let exif = decoder.exif_metadata().unwrap().expect("has EXIF");
+        assert!(
+            exif.windows(9).any(|w| w == b"DSLR-A900"),
+            "camera model kept"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_output_name_decides_the_format() {
+        assert_eq!(Format::of(Path::new("a/b.jpg")), Format::Jpeg);
+        assert_eq!(Format::of(Path::new("a/b.JPEG")), Format::Jpeg);
+        assert_eq!(Format::of(Path::new("a/b.heic")), Format::Heif);
+        assert_eq!(Format::of(Path::new("a/b")), Format::Heif);
+        for format in Format::ALL {
+            let path = Path::new("x").with_extension(format.extension());
+            assert_eq!(Format::of(&path), format);
+            assert_eq!(format.name().parse::<Format>().unwrap(), format);
+        }
+        assert!("png".parse::<Format>().is_err());
+    }
+
     fn stats(path: &Path) -> ((u32, u32), [f64; 3]) {
         use libheif_rs::{ColorSpace, LibHeif, RgbChroma};
         let ctx = HeifContext::read_from_file(path.to_str().unwrap()).unwrap();

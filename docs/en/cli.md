@@ -6,10 +6,12 @@
 
 ```
 amsil input.ARW output.heic     # one photo
+amsil input.ARW output.jpg      # one photo as JPEG (the extension decides the format)
 amsil photos out                # a whole folder (subfolders included)
 ```
 
 - The subfolder structure is recreated in the output folder (`photos/a/1.ARW` → `out/a/1.heic`).
+- To convert a folder to JPEG, pass `--format=jpeg` (`out/a/1.jpg`).
 - If some files cannot be converted, the rest still go ahead, and at the end it lists the failed files and why.
 - Output files that already exist are skipped. If it stopped partway, run the same command again to carry on.
 
@@ -23,7 +25,8 @@ amsil photos out                # a whole folder (subfolders included)
 | `--frame=LAYOUT` | Frame with the shooting info: `band` (strip below), `border`, or a ratio such as `4:5` |
 | `--frame-black` | Black frame (white by default) |
 | `--skin[=AMOUNT]` | Evens out skin in portraits (experimental; 0 to 1, 0.5 when no amount is given) |
-| `--quality=N` | Output quality (40 to 100, default 55) |
+| `--format=FORMAT` | Output format: `heif` (default) or `jpeg`. For one photo the output file's extension decides |
+| `--quality=N` | Output quality (40 to 100; default 55 for HEIF, 90 for JPEG) |
 | `--overwrite` | Redoes output files that already exist |
 | `--jobs=N` | Photos to process at once (default: number of CPU cores) |
 | `--memory=GB` | Memory limit (default: 70% of the available memory) |
