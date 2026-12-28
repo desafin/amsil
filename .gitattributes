@@ -1,0 +1,4 @@
+# Text files are checked out with LF on every system. The tests and the bundled documents read them
+# as they are in the repository; on Windows, Git would otherwise turn every line ending into CRLF.
+* text=auto eol=lf
+*.cmd text eol=crlf
