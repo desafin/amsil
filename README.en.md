@@ -4,7 +4,7 @@
 
 [한국어](README.md) | **English**
 
-A Linux photo developer that batch-processes camera RAW files and exports compact 10-bit HEIF (HEVC).
+A Linux photo developer that batch-processes camera RAW files and exports compact 10-bit HEIF (HEVC), or JPEG that opens everywhere.
 
 ![The Amsil workspace: photo list on the left, preview in the middle, presets and adjustment panels on the right](assets/screenshots/workspace.en.jpg)
 
@@ -29,7 +29,7 @@ From there everything happens in the app. **[Help]** (F1) at the top walks you t
 1. Create a project file (`name.amsil`) with **[New project]**. ([More](docs/en/getting-started.md#first-conversion))
 2. Import a folder of RAW photos with **[Import folder]**. The photo list appears on the left. ([More](docs/en/getting-started.md#layout))
 3. Select a photo and apply a preset in the right panel. ([More](docs/en/adjust.md#presets-and-fine-adjustments))
-4. Choose an **[Output folder…]** and click **[Export all]**. ([More](docs/en/export.md#output-folder))
+4. Choose an **[Output folder…]** and the format (HEIF or JPEG), and click **[Export all]**. ([More](docs/en/export.md#output-folder))
 
 Originals are never changed; edits are saved to the project file as you make them.
 
@@ -50,7 +50,7 @@ Originals are never changed; edits are saved to the project file as you make the
 | [Getting started](docs/en/getting-started.md) | Running, first conversion, layout, controls, the Help window, shortcuts |
 | [Adjustments](docs/en/adjust.md) | Presets and fine adjustments, preset suggestions and making presets, LUT, masks, skin retouch, frame |
 | [Sharpening and noise](docs/en/sharpen-denoise.md) | Capture sharpening, sharpened-area view, comparing with the camera JPEG, noise reduction |
-| [Export](docs/en/export.md) | Output folder, export selected/all, quality and the 16 MB rule, output files |
+| [Export](docs/en/export.md) | Output folder, export selected/all, format (HEIF/JPEG), quality and the 16 MB rule, output files |
 | [Files and the log](docs/en/files.md) | Where files go, the log, good to know |
 | [Command line](docs/en/cli.md) | Folder conversion and all options |
 | [AI models and sources](docs/en/ai-models.md) | Models, sources, licences and downloads |

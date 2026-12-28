@@ -2,7 +2,7 @@
 name = "amsil"
 version = "0.3.4"
 edition = "2024"
-description = "A tool for converting RAW photos to HEIF"
+description = "A tool for converting RAW photos to HEIF or JPEG"
 license = "GPL-3.0-or-later"
 rust-version = "1.95"
 publish = false

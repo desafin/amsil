@@ -39,7 +39,7 @@ For 64-bit Linux; Ubuntu 24.04 or a similarly recent distribution is recommended
 1. Run `./amsil` and create a project file (`name.amsil`) with **[New project]**.
 2. Pick a folder of RAW files with **[Import folder]**. The photo list appears on the left.
 3. Click a photo to preview it in the middle. On the right, click a **preset**.
-4. At the bottom, set the **[Output folder…]** and click **[Export all]**.
+4. At the bottom, set the **[Output folder…]** and the format (HEIF or JPEG), and click **[Export all]**.
 
 That's all. Use the other features when you need them. Edits are saved to the project file as you make them, so there is nothing to save by hand.
 
@@ -53,7 +53,7 @@ That's all. Use the other features when you need them. Edits are saved to the pr
 | Left | The imported photos. Next to each name is the kind of photo it is (landscape, food, and so on) |
 | Middle | Preview of the selected photo. Edits show up immediately. Turn on [Compare] above it to see the unedited photo alongside |
 | Right | Presets, masks, skin retouch, frame, capture sharpening, noise reduction |
-| Bottom bar | Output folder, quality, [Export selected], [Export all] |
+| Bottom bar | Output folder, format (HEIF/JPEG), quality, [Export selected], [Export all] |
 | Very bottom | Notices, and during export the resource use, progress bar and time left |
 
 When the window is narrow, the buttons in the top and bottom bars wrap onto the next line. When it is tall, the right panel moves below the preview.

@@ -282,8 +282,8 @@ fn help(ctx: &egui::Context, view: &mut View) {
                     "Pick photos and click a preset on the right. Edits apply to every selected photo.",
                 ),
                 t(
-                    "아래쪽에서 [출력 폴더…]를 정하고 [전체 내보내기]를 누른다.",
-                    "Set [Output folder…] at the bottom and click [Export all].",
+                    "아래쪽에서 [출력 폴더…]와 형식(HEIF 또는 JPEG)을 정하고 [전체 내보내기]를 누른다.",
+                    "Set [Output folder…] and the format (HEIF or JPEG) at the bottom and click [Export all].",
                 ),
             ];
             for (number, step) in steps.iter().enumerate() {
@@ -444,7 +444,7 @@ fn start_screen(
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.2);
             ui.heading(app_name());
-            ui.label(t("RAW 사진을 HEIF로", "RAW photos to HEIF"));
+            ui.label(t("RAW 사진을 HEIF·JPEG로", "RAW photos to HEIF or JPEG"));
             ui.add_space(24.0);
             if ui.button(t("새 프로젝트", "New project")).clicked()
                 && let Some(path) = env.new_project_path()

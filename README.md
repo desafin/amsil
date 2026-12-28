@@ -4,7 +4,7 @@
 
 **한국어** | [English](README.en.md)
 
-카메라 RAW 사진을 한꺼번에 보정해 용량이 작은 HEIF(HEVC 10-bit)로 내보내는 Linux용 사진 현상 프로그램입니다.
+카메라 RAW 사진을 한꺼번에 보정해 용량이 작은 HEIF(HEVC 10-bit)나 어디서나 보이는 JPEG로 내보내는 Linux용 사진 현상 프로그램입니다.
 
 ![암실의 작업 화면: 왼쪽에 사진 목록, 가운데에 미리보기, 오른쪽에 프리셋과 보정 패널](assets/screenshots/workspace.jpg)
 
@@ -29,7 +29,7 @@ cd amsil-*-linux-x86_64
 1. **[새 프로젝트]** 로 프로젝트 파일(`이름.amsil`)을 만듭니다. ([자세히](docs/ko/getting-started.md#첫-변환))
 2. **[폴더 가져오기]** 로 RAW 사진 폴더를 가져옵니다. 왼쪽에 사진 목록이 뜹니다. ([자세히](docs/ko/getting-started.md#화면-구성))
 3. 사진을 고르고 오른쪽 패널에서 프리셋을 적용합니다. ([자세히](docs/ko/adjust.md#프리셋과-세부-보정))
-4. **[출력 폴더…]** 를 정한 뒤 **[전체 내보내기]** 를 누릅니다. ([자세히](docs/ko/export.md#출력-폴더))
+4. **[출력 폴더…]** 와 형식(HEIF 또는 JPEG)을 정한 뒤 **[전체 내보내기]** 를 누릅니다. ([자세히](docs/ko/export.md#출력-폴더))
 
 사진 원본은 바꾸지 않고, 보정 내용은 누를 때마다 프로젝트 파일에 저장됩니다.
 
@@ -50,7 +50,7 @@ cd amsil-*-linux-x86_64
 | [시작하기](docs/ko/getting-started.md) | 실행, 첫 변환, 화면 구성, 조작, 도움말 창, 단축키 |
 | [보정](docs/ko/adjust.md) | 프리셋과 세부 보정, 프리셋 추천과 만들기, LUT, 마스크, 피부 보정, 프레임 |
 | [선명도와 노이즈](docs/ko/sharpen-denoise.md) | 캡처 샤픈, 샤픈 영역 보기, 카메라 JPEG와 비교, 노이즈 제거 |
-| [내보내기](docs/ko/export.md) | 출력 폴더, 선택·전체 내보내기, 품질과 16MB 규칙, 결과 파일 |
+| [내보내기](docs/ko/export.md) | 출력 폴더, 선택·전체 내보내기, 형식(HEIF/JPEG), 품질과 16MB 규칙, 결과 파일 |
 | [파일과 로그](docs/ko/files.md) | 파일이 놓이는 곳, 로그, 알아 둘 것 |
 | [명령행 도구](docs/ko/cli.md) | 폴더 변환 및 전체 옵션 |
 | [AI 모델과 출처](docs/ko/ai-models.md) | 모델, 출처, 라이선스 및 내려받기 정보 |
