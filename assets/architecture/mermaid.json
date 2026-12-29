@@ -8,6 +8,8 @@
     "nodeSpacing": 36,
     "rankSpacing": 44
   },
-  "themeVariables": { "fontFamily": "sans-serif" },
-  "themeCSS": ".edgeLabel rect { opacity: 1; fill: #ffffff; }"
+  "themeVariables": {
+    "fontFamily": "sans-serif"
+  },
+  "themeCSS": ".edgeLabel rect { opacity: 1; fill: #ffffff; } .text-outer-tspan { font-size: 1.25em; } .text-inner-tspan { font-size: 0.8em; } .nodes text, .edgeLabels text, .clusters text { transform: translateY(-0.25em); }"
 }

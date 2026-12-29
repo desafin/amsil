@@ -7,7 +7,11 @@
 # PUPPETEER_EXECUTABLE_PATH at an installed one, for example /usr/bin/google-chrome.
 set -eu
 
-# Pinned: another version lays the diagrams out differently.
+# Pinned: another version lays the diagrams out differently. After changing it, look at the
+# pictures: the CSS in mermaid.json that widens the line spacing of labels (Mermaid fixes it at 1.1,
+# where the tail of a "g" touches the Korean on the next line) relies on this version's class names.
+# It enlarges each row's font size, which the row's position is measured in, and shrinks the text
+# inside back to size.
 mermaid_cli=12.2.0
 root=$(cd "$(dirname "$0")/.." && pwd)
 dir="$root/assets/architecture"

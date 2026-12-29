@@ -15,7 +15,10 @@ flowchart TD
 
     ui <-- "Effect를 보내고<br>결과를 Action으로 받는다" --> effects
     export --> batch
-    effects --> pool
-    effects -.-> models
+    thumbs --> pool
+    preview --> pool
+    original --> pool
     batch --> pool
+    thumbs -.-> models
+    preview -.-> models
     batch -.-> models
