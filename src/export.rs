@@ -220,6 +220,29 @@ pub struct Areas {
     pub skin: Option<Low>,
 }
 
+/// Number of mask areas remembered per photo.
+const REMEMBERED_AREAS: usize = 16;
+
+/// What the models have worked out from one photo so far. Asking for areas with this at hand
+/// (`Loaded::areas_with`) runs a model only for what is not in it yet, which is what keeps the
+/// preview quick while an adjustment slider is dragged.
+#[derive(Default)]
+pub struct KnownAreas {
+    /// Mask model encoder output.
+    embedding: Option<mask::Embedding>,
+    /// The latest areas computed from clicked points.
+    masks: Vec<(Vec<mask::Point>, Low)>,
+    /// Where the skin is.
+    skin: Option<Low>,
+}
+
+impl KnownAreas {
+    /// Whether the skin has been found already (so the skin model is not needed for it).
+    pub fn has_skin(&self) -> bool {
+        self.skin.is_some()
+    }
+}
+
 /// A loaded photo: camera RGB before adjustments, and the values needed to develop it.
 /// Reading (demosaicing, denoising) is slow and needn't be repeated each time adjustments change,
 /// so it is kept separately.
@@ -322,12 +345,17 @@ impl Loaded {
     /// Computes mask selections and skin with the models. No model is needed without masks or skin
     /// adjustment.
     pub fn areas(&self, look: Look) -> Result<Areas> {
+        self.areas_with(look, &mut KnownAreas::default())
+    }
+
+    /// `areas` for a photo whose areas are asked for again and again: takes what is in `known`
+    /// and adds to it what the models work out this time. `known` must belong to this photo.
+    pub fn areas_with(&self, look: Look, known: &mut KnownAreas) -> Result<Areas> {
         let recipe = look.recipe;
         let mut areas = Areas::default();
-        if recipe.masks.is_empty() && recipe.skin <= 0.0 {
-            return Ok(areas);
-        }
-        let picture = self.model_picture();
+        // Made once, and only if a model has to look at the photo.
+        let picture = std::cell::OnceCell::new();
+        let picture = || picture.get_or_init(|| self.model_picture());
         if !recipe.masks.is_empty() {
             let Some(segmenter) = look.segmenter else {
                 return Err(mask::missing()
@@ -340,25 +368,42 @@ impl Loaded {
                     .into());
             };
             let mut segmenter = segmenter.lock().unwrap();
-            let embedding = segmenter.embed(&picture)?;
+            let embedding = match &mut known.embedding {
+                Some(embedding) => embedding,
+                empty => empty.insert(segmenter.embed(picture())?),
+            };
             for mask in &recipe.masks {
-                areas
+                let kept = known
                     .masks
-                    .push(segmenter.select(&embedding, &mask.points)?);
+                    .iter()
+                    .find(|(points, _)| *points == mask.points);
+                if let Some((_, area)) = kept {
+                    areas.masks.push(area.clone());
+                    continue;
+                }
+                let area = segmenter.select(embedding, &mask.points)?;
+                if known.masks.len() >= REMEMBERED_AREAS {
+                    known.masks.remove(0);
+                }
+                known.masks.push((mask.points.clone(), area.clone()));
+                areas.masks.push(area);
             }
         }
         if recipe.skin > 0.0 {
-            let Some(finder) = look.skin_finder else {
-                return Err(skin::missing()
-                    .unwrap_or_else(|| {
-                        text!(
-                            "피부 보정 모델이 준비되지 않았습니다",
-                            "The skin model is not loaded",
-                        )
-                    })
-                    .into());
-            };
-            areas.skin = Some(finder.lock().unwrap().find(&picture)?);
+            if known.skin.is_none() {
+                let Some(finder) = look.skin_finder else {
+                    return Err(skin::missing()
+                        .unwrap_or_else(|| {
+                            text!(
+                                "피부 보정 모델이 준비되지 않았습니다",
+                                "The skin model is not loaded",
+                            )
+                        })
+                        .into());
+                };
+                known.skin = Some(finder.lock().unwrap().find(picture())?);
+            }
+            areas.skin = known.skin.clone();
         }
         Ok(areas)
     }
@@ -1866,6 +1911,88 @@ mod tests {
         // At strength 0, the area is unused even if present.
         let untouched = loaded.develop(&small, Look::new(&bare(&params)), &areas);
         assert_eq!(untouched.planes, plain.planes);
+    }
+
+    #[test]
+    fn skin_found_before_is_taken_from_what_is_known() {
+        let Some(input) = sample_arw() else { return };
+        let loaded = load(&input, None, &Capture::off(), &|_| {}).unwrap();
+        let recipe = Recipe {
+            skin: 0.5,
+            ..bare(&Params::default())
+        };
+        let mut known = KnownAreas {
+            skin: Some(left_half()),
+            ..KnownAreas::default()
+        };
+        // No model is passed along: it is not asked.
+        let areas = loaded.areas_with(Look::new(&recipe), &mut known).unwrap();
+        assert_eq!(areas.skin.unwrap().logits, left_half().logits);
+        // Starting with nothing known, the model is needed.
+        assert!(loaded.areas(Look::new(&recipe)).is_err());
+    }
+
+    #[test]
+    fn what_the_mask_model_works_out_is_kept_and_used_again() {
+        use crate::mask::{Mask, Point};
+        // Runs only when the mask model and sample photo are present.
+        let photo =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("DCIM/10361110/DSC04551.ARW");
+        let Ok(segmenter) = crate::mask::load_segmenter() else {
+            eprintln!("skipped: no mask model");
+            return;
+        };
+        if !photo.exists() {
+            return;
+        }
+        let segmenter = Mutex::new(segmenter);
+        let loaded = load(&photo, None, &Capture::off(), &|_| {}).unwrap();
+        let click = |x: f32| Mask {
+            points: vec![Point {
+                x,
+                y: 0.35,
+                include: true,
+            }],
+            ..Mask::default()
+        };
+        let areas = |masks: Vec<Mask>, known: &mut KnownAreas| {
+            let recipe = Recipe {
+                masks,
+                ..bare(&Params::default())
+            };
+            let look = Look {
+                segmenter: Some(&segmenter),
+                ..Look::new(&recipe)
+            };
+            loaded.areas_with(look, known).unwrap().masks
+        };
+        let mut known = KnownAreas::default();
+        let first = areas(vec![click(0.48)], &mut known);
+        assert!(known.embedding.is_some());
+        assert_eq!(known.masks.len(), 1);
+        // Starting over gives the same area: keeping it changes nothing but the time.
+        let fresh = areas(vec![click(0.48)], &mut KnownAreas::default());
+        assert_eq!(first[0].logits, fresh[0].logits);
+
+        // Mark what is kept, to see that the same click is answered from it.
+        known.masks[0].1.logits.fill(-3.0);
+        let again = areas(vec![click(0.48), click(0.6)], &mut known);
+        assert!(again[0].logits.iter().all(|&logit| logit == -3.0));
+        assert!(again[1].logits.iter().any(|&logit| logit != -3.0));
+        assert_eq!(known.masks.len(), 2);
+
+        // Only the latest are kept. A photo with more masks than that still gets them all.
+        let many: Vec<Mask> = (0..REMEMBERED_AREAS + 2)
+            .map(|step| click(0.1 + 0.04 * step as f32))
+            .collect();
+        assert_eq!(areas(many.clone(), &mut known).len(), many.len());
+        assert_eq!(known.masks.len(), REMEMBERED_AREAS);
+        assert!(
+            known
+                .masks
+                .iter()
+                .all(|(points, _)| *points != click(0.48).points)
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ use crate::capture::Capture;
 use crate::gpu::Denoiser;
 use crate::lang::Text;
 use crate::lut::Lut;
-use crate::mask::{self, Low, Mask, Point, Segmenter};
+use crate::mask::{self, Segmenter};
 use crate::recommend::{self, Classifier};
 use crate::skin::{self, SkinFinder};
 use crate::{cache, export, preview, raw};
@@ -83,13 +83,9 @@ struct Sharpened {
     loaded: export::Loaded,
     /// Camera RGB scaled down for the quick preview. None if the original is already small.
     small: Option<crate::Image>,
-    /// Mask model encoder output. Made the first time a mask is used on this photo.
-    embedding: Mutex<Option<Arc<mask::Embedding>>>,
-    /// Areas already computed from the clicked points. Avoids recomputing while an adjustment
+    /// What the mask and skin models found in it. Avoids running them again while an adjustment
     /// slider is dragged.
-    areas: Mutex<Vec<(Vec<Point>, Low)>>,
-    /// Where the skin is. Found the first time skin adjustment is used on this photo.
-    skin: Mutex<Option<Low>>,
+    known: Mutex<export::KnownAreas>,
 }
 
 #[derive(Clone)]
@@ -185,65 +181,32 @@ impl Workers {
         });
     }
 
-    /// Computes the areas for a preview (mask selections, skin). Model results are kept on the
-    /// photo and reused.
+    /// Computes the areas for a preview (mask selections, skin). The models are loaded only for a
+    /// photo that uses them, and what they find is kept on the photo and reused.
     fn areas(
         &self,
         base: &Sharpened,
-        masks: &[Mask],
-        skin: f32,
+        look: export::Look,
     ) -> std::result::Result<export::Areas, Text> {
-        /// Number of mask areas remembered per photo.
-        const REMEMBERED: usize = 16;
-        let mut areas = export::Areas::default();
-        if !masks.is_empty() {
-            let segmenter = self.segmenter.get()?;
-            let mut segmenter = segmenter.lock().unwrap();
-            let embedding = {
-                let mut slot = base.embedding.lock().unwrap();
-                match slot.as_ref() {
-                    Some(embedding) => embedding.clone(),
-                    None => {
-                        let embedding = Arc::new(
-                            segmenter
-                                .embed(&base.loaded.model_picture())
-                                .map_err(|e| Text::of(&e))?,
-                        );
-                        *slot = Some(embedding.clone());
-                        embedding
-                    }
-                }
-            };
-            let mut known = base.areas.lock().unwrap();
-            for mask in masks {
-                if let Some((_, area)) = known.iter().find(|(points, _)| *points == mask.points) {
-                    areas.masks.push(area.clone());
-                    continue;
-                }
-                let area = segmenter
-                    .select(&embedding, &mask.points)
-                    .map_err(|e| Text::of(&e))?;
-                if known.len() >= REMEMBERED {
-                    known.remove(0);
-                }
-                known.push((mask.points.clone(), area.clone()));
-                areas.masks.push(area);
-            }
-        }
-        if skin > 0.0 {
-            let mut slot = base.skin.lock().unwrap();
-            if slot.is_none() {
-                let finder = self.skin_finder.get()?;
-                let found = finder
-                    .lock()
-                    .unwrap()
-                    .find(&base.loaded.model_picture())
-                    .map_err(|e| Text::of(&e))?;
-                *slot = Some(found);
-            }
-            areas.skin = slot.clone();
-        }
-        Ok(areas)
+        let mut known = base.known.lock().unwrap();
+        let segmenter = if look.recipe.masks.is_empty() {
+            None
+        } else {
+            Some(self.segmenter.get()?)
+        };
+        let skin_finder = if look.recipe.skin > 0.0 && !known.has_skin() {
+            Some(self.skin_finder.get()?)
+        } else {
+            None
+        };
+        let look = export::Look {
+            segmenter: segmenter.as_deref(),
+            skin_finder: skin_finder.as_deref(),
+            ..look
+        };
+        base.loaded
+            .areas_with(look, &mut known)
+            .map_err(|e| Text::of(&e))
     }
 
     /// Keeps previews in `dir` between sessions (None keeps nothing), and clears out old ones in
@@ -321,9 +284,7 @@ impl Workers {
             capture: *capture,
             loaded,
             small,
-            embedding: Mutex::default(),
-            areas: Mutex::default(),
-            skin: Mutex::default(),
+            known: Mutex::default(),
         });
         *slot = Some(done.clone());
         done
@@ -542,7 +503,7 @@ impl Workers {
                         if stale() {
                             return Ok(());
                         }
-                        let areas = workers.areas(&base, &recipe.masks, recipe.skin)?;
+                        let areas = workers.areas(&base, look)?;
                         if stale() {
                             return Ok(());
                         }
@@ -729,6 +690,7 @@ pub(crate) fn camera_jpeg(path: &Path, side: usize) -> std::result::Result<previ
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mask::{Mask, Point};
     use std::time::Duration;
 
     #[test]
