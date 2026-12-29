@@ -51,9 +51,11 @@ Model-View-Update 구조다.
 
 한 프레임은 `gui.rs`에서 이 순서로 돈다.
 
-1. 백그라운드 작업이 보낸 `Action`을 채널에서 꺼낸다.
-2. `ui::draw`가 지금 상태를 그리고, 사용자가 한 일을 `Action`으로 돌려준다.
-3. 모은 `Action`을 차례로 `App::handle`에 넣고, 나온 `Effect`를 `Workers::run`에 넘긴다.
+1. 백그라운드 작업이 보낸 `Action`을 채널에서 꺼내 `App::handle`에 넣는다.
+2. `ui::draw`가 그 상태를 그리고, 사용자가 한 일을 `Action`으로 돌려준다.
+3. 사용자가 한 일을 `App::handle`에 넣는다.
+
+`App::handle`이 돌려준 `Effect`는 그때마다 `Workers::run`에 넘긴다. 결과를 먼저 반영하고 그리기 때문에, 작업이 끝난 것은 바로 그 프레임에 보인다.
 
 사진을 누를 때를 예로 들면 이렇다.
 
@@ -63,7 +65,7 @@ Model-View-Update 구조다.
 | 2 | `App::handle`이 현재 사진을 바꾸고 `Effect::Preview`를 돌려준다. 요청마다 번호가 붙는다 |
 | 3 | `worker.rs`의 스레드가 사진을 읽어 현상한다. 그동안 화면은 계속 그려진다 |
 | 4 | 결과가 `Action::PreviewReady`로 돌아온다. 번호가 최신 요청의 것이 아니면 `App::handle`이 버린다 |
-| 5 | 다음 프레임에 `ui.rs`가 새 미리보기를 그린다 |
+| 5 | 결과를 받은 프레임에 `ui.rs`가 새 미리보기를 그린다 |
 
 이 구조 덕분에 창 없이 테스트한다. `app.rs`의 테스트는 `Action`을 넣고 상태와 `Effect`를 확인한다. `ui.rs`의 테스트는 egui_kittest로 화면을 그려 버튼을 누르고, 나온 `Action`을 확인한다. 파일 대화 상자나 화면 갈무리처럼 바깥에 부탁하는 일은 `ui::Env` 트레이트 뒤에 있어서 테스트에서는 가짜로 바꾼다.
 

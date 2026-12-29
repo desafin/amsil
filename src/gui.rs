@@ -78,18 +78,41 @@ impl eframe::App for Gui {
         self.workers
             .set_preview_side(texture_side.min(MAX_PREVIEW_SIDE));
 
-        // Apply results from background jobs first, draw that state, then handle what the user did.
-        let mut actions: Vec<Action> = self.events.try_iter().collect();
-        actions.extend(ui::draw(ui, &self.app, &mut self.view, &mut self.env));
-        if !actions.is_empty() {
+        // Only the results that have arrived by now: more may keep coming while they are applied.
+        let results: Vec<Action> = self.events.try_iter().collect();
+        let (view, env, workers) = (&mut self.view, &mut self.env, &self.workers);
+        let happened = frame(
+            &mut self.app,
+            results,
+            |app| ui::draw(ui, app, view, env),
+            |effect| workers.run(effect),
+        );
+        // What the user did shows in the next frame, and egui settles the size of anything new a
+        // frame late.
+        if happened {
             ui.ctx().request_repaint();
         }
-        for action in actions {
-            for effect in self.app.handle(action) {
-                self.workers.run(effect);
-            }
-        }
     }
+}
+
+/// One frame: applies the results from background jobs, draws that state, then handles what the
+/// user did in it. `run` starts the work this calls for. Returns whether anything happened.
+fn frame(
+    app: &mut App,
+    results: Vec<Action>,
+    draw: impl FnOnce(&App) -> Vec<Action>,
+    mut run: impl FnMut(Effect),
+) -> bool {
+    let mut happened = !results.is_empty();
+    for action in results {
+        app.handle(action).into_iter().for_each(&mut run);
+    }
+    let done = draw(app);
+    happened |= !done.is_empty();
+    for action in done {
+        app.handle(action).into_iter().for_each(&mut run);
+    }
+    happened
 }
 
 /// Real file dialogs and screen capture.
@@ -163,9 +186,67 @@ impl Env for Dialogs {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn the_icon_is_square() {
         let icon = super::icon();
         assert_eq!((icon.width, icon.height), (256, 256));
+    }
+
+    fn app(name: &str) -> (PathBuf, App) {
+        let dir = std::env::temp_dir().join(format!("amsil-gui-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        (dir.clone(), App::new(dir.join("config.toml")))
+    }
+
+    #[test]
+    fn a_frame_shows_the_results_that_arrived_before_it() {
+        let (dir, mut app) = app("results-first");
+        let mut drawn = None;
+        let happened = frame(
+            &mut app,
+            vec![Action::Notify("thumbnails are ready".into())],
+            |app| {
+                drawn = app.notice.clone();
+                Vec::new()
+            },
+            |_| {},
+        );
+        assert_eq!(drawn.as_deref(), Some("thumbnails are ready"));
+        assert!(happened);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn what_the_user_did_in_a_frame_is_handled_after_it_is_drawn() {
+        let (dir, mut app) = app("user-after");
+        let mut drawn = Some(String::new());
+        let mut effects = Vec::new();
+        let happened = frame(
+            &mut app,
+            Vec::new(),
+            |app| {
+                drawn = app.notice.clone();
+                vec![
+                    Action::Notify("clicked".into()),
+                    Action::SetLanguage(crate::lang::current()),
+                ]
+            },
+            |effect| effects.push(effect),
+        );
+        assert_eq!(drawn, None);
+        assert_eq!(app.notice.as_deref(), Some("clicked"));
+        // The work an action asks for is handed on.
+        assert_eq!(effects, [Effect::ProbeBackend]);
+        assert!(happened);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_frame_in_which_nothing_happened_asks_for_no_other() {
+        let (dir, mut app) = app("idle");
+        assert!(!frame(&mut app, Vec::new(), |_| Vec::new(), |_| {}));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
