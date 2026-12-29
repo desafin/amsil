@@ -24,12 +24,48 @@ const CLASSIFY_SIDE: usize = 448;
 /// reports it.
 const PREVIEW_SIDE: usize = 2048;
 
-type SharedDenoiser = Arc<Mutex<Denoiser>>;
 /// (file path, loaded LUT)
 type CachedLut = (PathBuf, Arc<Lut>);
 
 /// Long side of the small preview shown right away when adjustments change (pixels).
 const QUICK_SIDE: usize = 1200;
+
+/// A model that is loaded the first time it is needed and shared from then on.
+struct Lazy<T> {
+    slot: Arc<Mutex<Option<Arc<Mutex<T>>>>>,
+    load: fn() -> crate::Result<T>,
+}
+
+impl<T> Lazy<T> {
+    fn new(load: fn() -> crate::Result<T>) -> Self {
+        Self {
+            slot: Arc::default(),
+            load,
+        }
+    }
+
+    /// The model, loaded now if this is its first use.
+    fn get(&self) -> std::result::Result<Arc<Mutex<T>>, Text> {
+        let mut slot = self.slot.lock().unwrap();
+        if let Some(model) = slot.as_ref() {
+            return Ok(model.clone());
+        }
+        // Failures aren't remembered. Once the model file is downloaded, it loads next time.
+        let model = Arc::new(Mutex::new((self.load)().map_err(|e| Text::of(&e))?));
+        *slot = Some(model.clone());
+        Ok(model)
+    }
+}
+
+// Not derived: that would ask for `T: Clone`, and a copy shares the model rather than copying it.
+impl<T> Clone for Lazy<T> {
+    fn clone(&self) -> Self {
+        Self {
+            slot: self.slot.clone(),
+            load: self.load,
+        }
+    }
+}
 
 /// A loaded photo. When only adjustments change, it is re-developed from this without re-reading.
 struct Base {
@@ -61,8 +97,8 @@ pub struct Workers {
     tx: SyncSender<Action>,
     /// Signals that a result has arrived and the screen should be redrawn.
     wake: Arc<dyn Fn() + Send + Sync>,
-    /// Denoising model. Loaded when first needed and shared by preview and export.
-    denoiser: Arc<Mutex<Option<SharedDenoiser>>>,
+    /// Denoising model. Shared by preview and export.
+    denoiser: Lazy<Denoiser>,
     cancel: Arc<AtomicBool>,
     /// Number of the latest preview request.
     latest_preview: Arc<AtomicU64>,
@@ -79,12 +115,12 @@ pub struct Workers {
     preview_cache: Option<PathBuf>,
     /// The last loaded LUT. Avoids re-reading the file while the strength slider is dragged.
     lut: Arc<Mutex<Option<CachedLut>>>,
-    /// Photo classification model. Loaded when first needed.
-    classifier: Arc<Mutex<Option<Arc<Mutex<Classifier>>>>>,
-    /// Mask model. Loaded when first needed.
-    segmenter: Arc<Mutex<Option<Arc<Mutex<Segmenter>>>>>,
-    /// Skin detection model. Loaded when first needed.
-    skin_finder: Arc<Mutex<Option<Arc<Mutex<SkinFinder>>>>>,
+    /// Photo classification model.
+    classifier: Lazy<Classifier>,
+    /// Mask model.
+    segmenter: Lazy<Segmenter>,
+    /// Skin detection model.
+    skin_finder: Lazy<SkinFinder>,
 }
 
 impl Workers {
@@ -93,7 +129,7 @@ impl Workers {
         let workers = Self {
             tx,
             wake: Arc::new(wake),
-            denoiser: Arc::default(),
+            denoiser: Lazy::new(export::load_denoiser),
             cancel: Arc::default(),
             latest_preview: Arc::default(),
             preview_side: Arc::new(AtomicU64::new(PREVIEW_SIDE as u64)),
@@ -103,9 +139,9 @@ impl Workers {
             // Tests must not read or leave files in the user's cache folder.
             preview_cache: (!cfg!(test)).then(cache::dir),
             lut: Arc::default(),
-            classifier: Arc::default(),
-            segmenter: Arc::default(),
-            skin_finder: Arc::default(),
+            classifier: Lazy::new(recommend::load_classifier),
+            segmenter: Lazy::new(mask::load_segmenter),
+            skin_finder: Lazy::new(skin::load_finder),
         };
         (workers, rx)
     }
@@ -133,7 +169,7 @@ impl Workers {
     fn probe_backend(&self) {
         let workers = self.clone();
         std::thread::spawn(move || {
-            let backend = match workers.denoiser() {
+            let backend = match workers.denoiser.get() {
                 Ok(denoiser) => match export::cpu_notice(&denoiser.lock().unwrap()) {
                     Some(notice) => Backend::Cpu(notice),
                     None => Backend::Gpu,
@@ -141,59 +177,12 @@ impl Workers {
                 Err(reason) => Backend::Unavailable(reason),
             };
             workers.send(Action::Backend(backend));
-            workers.send(Action::Recommender(workers.classifier().err()));
+            workers.send(Action::Recommender(workers.classifier.get().err()));
             // The mask model is large and many people never use it. Only check that the file
             // exists here.
             workers.send(Action::Segmenter(mask::missing()));
             workers.send(Action::SkinModel(skin::missing()));
         });
-    }
-
-    fn denoiser(&self) -> std::result::Result<SharedDenoiser, Text> {
-        let mut slot = self.denoiser.lock().unwrap();
-        if let Some(denoiser) = slot.as_ref() {
-            return Ok(denoiser.clone());
-        }
-        // Failures aren't remembered. Once the model file is downloaded, it loads next time.
-        let denoiser = Arc::new(Mutex::new(
-            export::load_denoiser().map_err(|e| Text::of(&e))?,
-        ));
-        *slot = Some(denoiser.clone());
-        Ok(denoiser)
-    }
-
-    fn classifier(&self) -> std::result::Result<Arc<Mutex<Classifier>>, Text> {
-        let mut slot = self.classifier.lock().unwrap();
-        if let Some(classifier) = slot.as_ref() {
-            return Ok(classifier.clone());
-        }
-        let classifier = Arc::new(Mutex::new(
-            recommend::load_classifier().map_err(|e| Text::of(&e))?,
-        ));
-        *slot = Some(classifier.clone());
-        Ok(classifier)
-    }
-
-    fn segmenter(&self) -> std::result::Result<Arc<Mutex<Segmenter>>, Text> {
-        let mut slot = self.segmenter.lock().unwrap();
-        if let Some(segmenter) = slot.as_ref() {
-            return Ok(segmenter.clone());
-        }
-        let segmenter = Arc::new(Mutex::new(
-            mask::load_segmenter().map_err(|e| Text::of(&e))?,
-        ));
-        *slot = Some(segmenter.clone());
-        Ok(segmenter)
-    }
-
-    fn skin_finder(&self) -> std::result::Result<Arc<Mutex<SkinFinder>>, Text> {
-        let mut slot = self.skin_finder.lock().unwrap();
-        if let Some(finder) = slot.as_ref() {
-            return Ok(finder.clone());
-        }
-        let finder = Arc::new(Mutex::new(skin::load_finder().map_err(|e| Text::of(&e))?));
-        *slot = Some(finder.clone());
-        Ok(finder)
     }
 
     /// Computes the areas for a preview (mask selections, skin). Model results are kept on the
@@ -208,7 +197,7 @@ impl Workers {
         const REMEMBERED: usize = 16;
         let mut areas = export::Areas::default();
         if !masks.is_empty() {
-            let segmenter = self.segmenter()?;
+            let segmenter = self.segmenter.get()?;
             let mut segmenter = segmenter.lock().unwrap();
             let embedding = {
                 let mut slot = base.embedding.lock().unwrap();
@@ -244,7 +233,7 @@ impl Workers {
         if skin > 0.0 {
             let mut slot = base.skin.lock().unwrap();
             if slot.is_none() {
-                let finder = self.skin_finder()?;
+                let finder = self.skin_finder.get()?;
                 let found = finder
                     .lock()
                     .unwrap()
@@ -300,7 +289,7 @@ impl Workers {
             return Ok(None);
         }
         let denoiser = if denoise > 0.0 {
-            Some(self.denoiser()?)
+            Some(self.denoiser.get()?)
         } else {
             None
         };
@@ -430,7 +419,7 @@ impl Workers {
             Effect::Thumbnails(list) => {
                 std::thread::spawn(move || {
                     // Without the classification model, only make the thumbnail.
-                    let classifier = workers.classifier().ok();
+                    let classifier = workers.classifier.get().ok();
                     list.into_par_iter().for_each(|(index, path)| {
                         // Read one image large enough to classify, classify it, then shrink it to
                         // thumbnail size.
@@ -664,19 +653,19 @@ impl Workers {
                     let result = (|| {
                         let needs_model = photos.iter().any(|photo| photo.denoise > 0.0);
                         let denoiser = if needs_model {
-                            Some(workers.denoiser()?)
+                            Some(workers.denoiser.get()?)
                         } else {
                             None
                         };
                         // If the mask or skin model fails to load, only photos that use it fail,
                         // with that reason.
                         let segmenter = if photos.iter().any(|photo| !photo.masks.is_empty()) {
-                            workers.segmenter().ok()
+                            workers.segmenter.get().ok()
                         } else {
                             None
                         };
                         let skin_finder = if photos.iter().any(|photo| photo.skin > 0.0) {
-                            workers.skin_finder().ok()
+                            workers.skin_finder.get().ok()
                         } else {
                             None
                         };
@@ -746,6 +735,31 @@ pub(crate) fn camera_jpeg(path: &Path, side: usize) -> std::result::Result<previ
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_model_is_loaded_once_and_shared() {
+        static LOADS: AtomicU64 = AtomicU64::new(0);
+        let model = Lazy::new(|| Ok(LOADS.fetch_add(1, SeqCst)));
+        // A copy (as each background thread has) shares the loaded model.
+        let copy = model.clone();
+        let first = model.get().unwrap();
+        let second = copy.get().unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(LOADS.load(SeqCst), 1);
+    }
+
+    #[test]
+    fn a_model_that_failed_to_load_is_tried_again() {
+        static TRIES: AtomicU64 = AtomicU64::new(0);
+        let model = Lazy::new(|| match TRIES.fetch_add(1, SeqCst) {
+            0 => Err("the model file is missing".into()),
+            tries => Ok(tries),
+        });
+        let problem = model.get().unwrap_err();
+        assert_eq!(problem.english(), "the model file is missing");
+        // The file has been downloaded since.
+        assert_eq!(*model.get().unwrap().lock().unwrap(), 1);
+    }
 
     /// Waits until a matching result arrives. Also returns everything that came in the meantime.
     fn wait_for(rx: &Receiver<Action>, mut wanted: impl FnMut(&Action) -> bool) -> Vec<Action> {
