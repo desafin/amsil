@@ -4,7 +4,7 @@
 //! `App::handle` changes the state and returns the work to do outside the UI (making thumbnails,
 //! exporting, and so on) as `Effect`s. UI code only reads the state and draws it.
 
-use crate::capture::{self, Capture, CaptureView};
+use crate::capture::{Capture, CaptureView};
 use crate::edit::Params;
 use crate::export::{self, Recipe, Report};
 use crate::frame::Frame;
@@ -445,45 +445,18 @@ impl App {
     }
 
     fn try_handle(&mut self, action: Action) -> crate::Result<Vec<Effect>> {
-        // Actions that do not need a project
         match action {
-            Action::NewProject(path) => {
-                let path = path.with_extension("amsil");
-                let name = path
-                    .file_stem()
-                    .map_or(t("이름 없음", "Untitled").into(), |n| {
-                        n.to_string_lossy().into_owned()
-                    });
-                let project = Project::new(&name);
-                project.save(&path)?;
-                return self.enter(path, project);
-            }
+            // Actions that do not need a project
+            Action::NewProject(path) => self.new_project(path),
             Action::OpenProject(path) => {
                 let project = Project::load(&path)?;
-                return self.enter(path, project);
+                self.enter(path, project)
             }
             Action::FolderPicked {
                 generation,
                 purpose,
                 path,
-            } => {
-                let Some(open) = self.open.as_mut() else {
-                    return Ok(Vec::new());
-                };
-                if open.project_generation != generation {
-                    return Ok(Vec::new());
-                }
-                open.import_progress = None;
-                return match (purpose, path) {
-                    (FolderPurpose::Import, Some(path)) => {
-                        self.try_handle(Action::ImportFolder(path))
-                    }
-                    (FolderPurpose::Export, Some(path)) => {
-                        self.try_handle(Action::SetExportFolder(path))
-                    }
-                    (_, None) => Ok(Vec::new()),
-                };
-            }
+            } => self.folder_picked(generation, purpose, path),
             Action::Backend(backend) => {
                 match &backend {
                     Backend::Unknown => {}
@@ -491,22 +464,22 @@ impl App {
                     Backend::Cpu(notice) | Backend::Unavailable(notice) => log::warn(notice),
                 }
                 self.backend = backend;
-                return Ok(Vec::new());
+                Ok(Vec::new())
             }
             Action::Recommender(problem) => {
                 problem.iter().for_each(log::warn);
                 self.recommend_problem = problem;
-                return Ok(Vec::new());
+                Ok(Vec::new())
             }
             Action::Segmenter(problem) => {
                 problem.iter().for_each(log::warn);
                 self.mask_problem = problem;
-                return Ok(Vec::new());
+                Ok(Vec::new())
             }
             Action::SkinModel(problem) => {
                 problem.iter().for_each(log::warn);
                 self.skin_problem = problem;
-                return Ok(Vec::new());
+                Ok(Vec::new())
             }
             Action::SaveScreenshot(pixels) => {
                 let path = self.save_screenshot(&pixels)?;
@@ -515,21 +488,21 @@ impl App {
                     format!("스크린샷을 저장했습니다: {path}"),
                     format!("Screenshot saved: {path}"),
                 ));
-                return Ok(Vec::new());
+                Ok(Vec::new())
             }
             Action::Notify(text) => {
                 self.notice = Some(text);
-                return Ok(Vec::new());
+                Ok(Vec::new())
             }
             Action::SetTheme(theme) => {
                 self.config.theme = Some(theme);
                 self.config.save(&self.config_path)?;
-                return Ok(Vec::new());
+                Ok(Vec::new())
             }
             Action::SetCompareSplit(split) => {
                 self.config.compare_split = split;
                 self.config.save(&self.config_path)?;
-                return Ok(Vec::new());
+                Ok(Vec::new())
             }
             Action::SetLanguage(chosen) => {
                 lang::set(chosen);
@@ -537,14 +510,20 @@ impl App {
                 self.config.save(&self.config_path)?;
                 // The AI notes received earlier are in the old language. Fetch them again in the
                 // new one.
-                return Ok(vec![Effect::ProbeBackend]);
+                Ok(vec![Effect::ProbeBackend])
             }
-            _ => {}
+            // The rest change the open project
+            action => self.change_project(action),
         }
+    }
 
+    /// Handles an action on the open project (nothing happens if none is open). The longer ones
+    /// are functions of `Open`, further down.
+    fn change_project(&mut self, action: Action) -> crate::Result<Vec<Effect>> {
         let Some(open) = &mut self.open else {
             return Ok(Vec::new());
         };
+        let presets = &self.presets;
         let mut effects = Vec::new();
         match action {
             Action::NewProject(_)
@@ -559,247 +538,61 @@ impl App {
             | Action::SkinModel(_)
             | Action::Backend(_)
             | Action::FolderPicked { .. } => {
-                unreachable!()
+                unreachable!("handled in `try_handle`")
             }
             Action::CloseProject => {
-                if matches!(open.export, ExportState::Running { .. }) {
-                    return Err(text!(
-                        "내보내는 중에는 프로젝트를 닫을 수 없습니다. 먼저 취소하세요.",
-                        "The project cannot be closed while exporting. Cancel the export first.",
-                    )
-                    .into());
-                }
-                if open.import_progress.is_some() {
-                    return Err(text!(
-                        "폴더를 가져오는 중에는 프로젝트를 닫을 수 없습니다.",
-                        "The project cannot be closed while a folder is being imported.",
-                    )
-                    .into());
-                }
-                open.save()?;
+                open.close()?;
                 self.open = None;
             }
-            Action::PickFolder(purpose) => {
-                if open.import_progress.is_none() {
-                    open.import_progress = Some(ImportProgress::ChoosingFolder);
-                    effects.push(Effect::PickFolder {
-                        generation: open.project_generation,
-                        purpose,
-                    });
-                }
-            }
-            Action::ImportFolder(path) => {
-                if open.import_progress.is_some() {
-                    return Ok(effects);
-                }
-                if open
-                    .project
-                    .folders
-                    .iter()
-                    .any(|folder| folder.path == path)
-                {
-                    return Err(text!(
-                        "이미 가져온 폴더입니다",
-                        "This folder has already been imported",
-                    )
-                    .into());
-                }
-                open.import_progress = Some(ImportProgress::Scanning {
-                    visited: 0,
-                    found: 0,
-                });
-                effects.push(Effect::ScanFolder {
-                    generation: open.project_generation,
-                    path,
-                });
-            }
+            Action::PickFolder(purpose) => open.pick_folder(purpose, &mut effects),
+            Action::ImportFolder(path) => open.import_folder(path, &mut effects)?,
             Action::FolderScanProgress {
                 generation,
                 visited,
                 found,
-            } => {
-                if open.project_generation == generation
-                    && let Some(ImportProgress::Scanning {
-                        visited: current_visited,
-                        found: current_found,
-                    }) = &mut open.import_progress
-                {
-                    *current_visited = visited;
-                    *current_found = found;
-                }
             }
+            | Action::ProjectScanProgress {
+                generation,
+                visited,
+                found,
+            } => open.scan_progress(generation, visited, found),
             Action::FolderScanFinished {
                 generation,
                 path,
                 result,
-            } => {
-                if open.project_generation != generation {
-                    return Ok(effects);
-                }
-                let files = match result {
-                    Ok(files) => files,
-                    Err(error) => {
-                        open.import_progress = None;
-                        return Err(error.into());
-                    }
-                };
-                if files.is_empty() {
-                    open.import_progress = None;
-                    let path = path.display();
-                    return Err(text!(
-                        format!("이 폴더에는 RAW 파일이 없습니다: {path}"),
-                        format!("No RAW files in this folder: {path}"),
-                    )
-                    .into());
-                }
-                let folder = open.project.folders.len();
-                open.project.folders.push(Folder {
-                    path,
-                    photos: Default::default(),
-                });
-                if let Err(error) = open.save() {
-                    open.project.folders.pop();
-                    open.import_progress = None;
-                    return Err(error);
-                }
-                let start = open.photos.len();
-                let Effect::Thumbnails(list) = open.add_photos(folder, files) else {
-                    unreachable!()
-                };
-                open.import_progress = Some(ImportProgress::Thumbnails {
-                    start,
-                    total: list.len(),
-                    finished: 0,
-                });
-                effects.push(Effect::Thumbnails(list));
-            }
-            Action::ProjectScanProgress {
-                generation,
-                visited,
-                found,
-            } => {
-                if open.project_generation == generation
-                    && let Some(ImportProgress::Scanning {
-                        visited: current_visited,
-                        found: current_found,
-                    }) = &mut open.import_progress
-                {
-                    *current_visited = visited;
-                    *current_found = found;
-                }
-            }
+            } => open.folder_scanned(generation, path, result, &mut effects)?,
             Action::ProjectScanFinished {
                 generation,
                 results,
             } => {
-                if open.project_generation != generation {
-                    return Ok(effects);
-                }
-                let start = open.photos.len();
-                let mut wanted = Vec::new();
-                let mut missing = Vec::new();
-                for (folder, result) in results {
-                    match result {
-                        Ok(files) => {
-                            if let Effect::Thumbnails(list) = open.add_photos(folder, files) {
-                                wanted.extend(list);
-                            }
-                        }
-                        Err(_) => {
-                            missing.push(open.project.folders[folder].path.display().to_string())
-                        }
-                    }
-                }
-                open.import_progress = if wanted.is_empty() {
-                    None
-                } else {
-                    Some(ImportProgress::Thumbnails {
-                        start,
-                        total: wanted.len(),
-                        finished: 0,
-                    })
-                };
-                if !missing.is_empty() {
-                    let missing = missing.join(", ");
-                    self.notice = Some(t(
-                        format!("폴더를 찾을 수 없습니다: {missing}"),
-                        format!("Folder not found: {missing}"),
-                    ));
-                }
-                if !wanted.is_empty() {
-                    effects.push(Effect::Thumbnails(wanted));
+                if let Some(notice) = open.project_scanned(generation, results, &mut effects) {
+                    self.notice = Some(notice);
                 }
             }
             Action::Select { index, extend } => {
-                if index >= open.photos.len() {
-                    return Ok(effects);
-                }
-                if !extend {
-                    open.selected.clear();
-                }
-                open.selected.insert(index);
-                open.current = Some(index);
-                // Masks are per photo. Moving to another photo ends editing.
-                open.mask = None;
-                open.denoise_level = open.edit(index).denoise;
-                effects.push(open.request_preview(index, &self.presets));
-                effects.extend(open.request_original(self.config.compare_before));
+                let before = self.config.compare_before;
+                open.select(index, extend, presets, before, &mut effects);
             }
             Action::SelectAll => open.selected = (0..open.photos.len()).collect(),
             Action::SetDenoiseLevel(level) => open.denoise_level = level.clamp(0.0, 1.0),
             Action::ApplyDenoise => {
                 let level = open.denoise_level;
-                for index in open.selected.clone() {
-                    let (folder, relative) = (
-                        open.photos[index].folder,
-                        open.photos[index].relative.clone(),
-                    );
-                    let mut edit = open.edit(index);
-                    edit.denoise = level;
-                    open.project.set_edit(folder, &relative, edit);
-                }
-                open.save()?;
-                if let Some(current) = open.current {
-                    effects.push(open.request_preview(current, &self.presets));
-                }
+                open.change_look(true, presets, &mut effects, |edit| edit.denoise = level)?;
             }
             Action::SetPreset(preset) => {
-                open.change_look(true, &self.presets, &mut effects, |edit| {
+                open.change_look(true, presets, &mut effects, |edit| {
                     edit.preset = preset.clone()
                 })?;
             }
-            Action::ApplyRecommended => {
-                for index in open.selected.clone() {
-                    // Photos not yet classified are left alone.
-                    let Some(guess) = open.photos[index].guess else {
-                        continue;
-                    };
-                    let (folder, relative) = (
-                        open.photos[index].folder,
-                        open.photos[index].relative.clone(),
-                    );
-                    let mut edit = open.edit(index);
-                    edit.preset = recommend::preset_for(&self.presets, &guess)
-                        .map(|preset| preset.id.clone());
-                    open.project.set_edit(folder, &relative, edit);
-                }
-                open.save()?;
-                if let Some(current) = open.current {
-                    effects.push(open.request_preview(current, &self.presets));
-                }
-            }
+            Action::ApplyRecommended => open.apply_recommended(presets, &mut effects)?,
             Action::SetStrength { value, commit } => {
-                open.change_look(commit, &self.presets, &mut effects, |edit| {
-                    edit.strength = value
-                })?;
+                open.change_look(commit, presets, &mut effects, |edit| edit.strength = value)?;
             }
             Action::SetAdjust { params, commit } => {
-                open.change_look(commit, &self.presets, &mut effects, |edit| {
-                    edit.adjust = params
-                })?;
+                open.change_look(commit, presets, &mut effects, |edit| edit.adjust = params)?;
             }
             Action::SetLut(file) => {
-                open.change_look(true, &self.presets, &mut effects, |edit| {
+                open.change_look(true, presets, &mut effects, |edit| {
                     edit.lut = file.clone().map(|file| LutRef {
                         file,
                         strength: 1.0,
@@ -807,20 +600,20 @@ impl App {
                 })?;
             }
             Action::SetLutStrength { value, commit } => {
-                open.change_look(commit, &self.presets, &mut effects, |edit| {
+                open.change_look(commit, presets, &mut effects, |edit| {
                     if let Some(lut) = &mut edit.lut {
                         lut.strength = value.clamp(0.0, 1.0);
                     }
                 })?;
             }
             Action::SetFrame(frame) => {
-                open.change_look(true, &self.presets, &mut effects, |edit| edit.frame = frame)?;
+                open.change_look(true, presets, &mut effects, |edit| edit.frame = frame)?;
             }
             Action::AddMask => {
                 if let Some(current) = open.current {
                     open.mask = Some(open.edit(current).masks.len());
                     open.show_mask = true;
-                    open.change_masks(true, &self.presets, &mut effects, |masks| {
+                    open.change_masks(true, presets, &mut effects, |masks| {
                         masks.push(Mask::default())
                     })?;
                 }
@@ -828,12 +621,12 @@ impl App {
             Action::SelectMask(choice) => {
                 if let Some(current) = open.current {
                     open.mask = choice.filter(|&index| index < open.edit(current).masks.len());
-                    effects.push(open.request_preview(current, &self.presets));
+                    effects.push(open.request_preview(current, presets));
                 }
             }
             Action::RemoveMask => {
                 if let Some(active) = open.mask.take() {
-                    open.change_masks(true, &self.presets, &mut effects, |masks| {
+                    open.change_masks(true, presets, &mut effects, |masks| {
                         if active < masks.len() {
                             masks.remove(active);
                         }
@@ -841,7 +634,7 @@ impl App {
                 }
             }
             Action::AddMaskPoint { x, y, include } => {
-                open.change_mask(true, &self.presets, &mut effects, |mask| {
+                open.change_mask(true, presets, &mut effects, |mask| {
                     mask.points.push(Point {
                         x: x.clamp(0.0, 1.0),
                         y: y.clamp(0.0, 1.0),
@@ -850,61 +643,41 @@ impl App {
                 })?;
             }
             Action::UndoMaskPoint => {
-                open.change_mask(true, &self.presets, &mut effects, |mask| {
+                open.change_mask(true, presets, &mut effects, |mask| {
                     mask.points.pop();
                 })?;
             }
             Action::SetMaskInvert(invert) => {
-                open.change_mask(true, &self.presets, &mut effects, |mask| {
-                    mask.invert = invert
-                })?;
+                open.change_mask(true, presets, &mut effects, |mask| mask.invert = invert)?;
             }
             Action::SetMaskAdjust { params, commit } => {
-                open.change_mask(commit, &self.presets, &mut effects, |mask| {
-                    mask.adjust = params
-                })?;
+                open.change_mask(commit, presets, &mut effects, |mask| mask.adjust = params)?;
             }
             Action::ShowMask(show) => {
                 open.show_mask = show;
                 if let Some(current) = open.current {
-                    effects.push(open.request_preview(current, &self.presets));
+                    effects.push(open.request_preview(current, presets));
                 }
             }
             Action::SetCompare(on) => {
                 open.compare = on;
                 // The frame is dropped while comparing, so request the after image again.
                 if let Some(current) = open.current {
-                    effects.push(open.request_preview(current, &self.presets));
+                    effects.push(open.request_preview(current, presets));
                 }
                 effects.extend(open.request_original(self.config.compare_before));
             }
             Action::SetSkin { value, commit } => {
-                open.change_look(commit, &self.presets, &mut effects, |edit| {
+                open.change_look(commit, presets, &mut effects, |edit| {
                     edit.skin = value.clamp(0.0, 1.0)
                 })?;
             }
             Action::SetCapture { value, commit } => {
-                let value = Capture {
-                    iterations: value
-                        .iterations
-                        .clamp(*capture::ITERATIONS.start(), *capture::ITERATIONS.end()),
-                    radius: value
-                        .radius
-                        .map(|r| r.clamp(*capture::RADIUS.start(), *capture::RADIUS.end())),
-                    threshold: value
-                        .threshold
-                        .map(|t| t.clamp(*capture::THRESHOLD.start(), *capture::THRESHOLD.end())),
-                    corner: value
-                        .corner
-                        .clamp(*capture::CORNER.start(), *capture::CORNER.end()),
-                    ..value
-                };
+                let value = value.clamped();
                 if !value.enabled {
                     open.capture_view = None;
                 }
-                open.change_look(commit, &self.presets, &mut effects, |edit| {
-                    edit.capture = value
-                })?;
+                open.change_look(commit, presets, &mut effects, |edit| edit.capture = value)?;
             }
             Action::SetCompareBefore(before) => {
                 self.config.compare_before = before;
@@ -914,7 +687,7 @@ impl App {
             Action::SetCaptureView(view) => {
                 open.capture_view = view;
                 if let Some(current) = open.current {
-                    effects.push(open.request_preview(current, &self.presets));
+                    effects.push(open.request_preview(current, presets));
                 }
             }
             Action::CaptureAuto {
@@ -923,7 +696,7 @@ impl App {
                 threshold,
             } => open.capture_auto = Some((index, radius, threshold)),
             Action::ResetLook => {
-                open.change_look(true, &self.presets, &mut effects, |edit| {
+                open.change_look(true, presets, &mut effects, |edit| {
                     *edit = Edit {
                         denoise: edit.denoise,
                         frame: edit.frame,
@@ -949,44 +722,7 @@ impl App {
                 open.save()?;
             }
             Action::Export { only_selected } => {
-                if !matches!(
-                    open.export,
-                    ExportState::Idle | ExportState::Finished { .. } | ExportState::Failed(_)
-                ) {
-                    return Ok(effects);
-                }
-                let Some(out) = open.project.export.folder.clone() else {
-                    return Err(text!(
-                        "출력 폴더를 먼저 정하세요",
-                        "Choose an output folder first"
-                    )
-                    .into());
-                };
-                let names = open.project.export_names();
-                let photos: Vec<export::Photo> = (0..open.photos.len())
-                    .filter(|index| !only_selected || open.selected.contains(index))
-                    .map(|index| {
-                        let photo = &open.photos[index];
-                        export::Photo {
-                            input: open.photo_path(index),
-                            output: crate::job::output_path(
-                                &out.join(&names[photo.folder]),
-                                Path::new(&photo.relative),
-                                open.project.export.format.extension(),
-                            ),
-                            recipe: open.recipe(index, &self.presets),
-                        }
-                    })
-                    .collect();
-                if photos.is_empty() {
-                    return Err(text!("내보낼 사진이 없습니다", "No photos to export").into());
-                }
-                let existing = photos.iter().filter(|photo| photo.output.exists()).count();
-                if existing > 0 {
-                    open.export = ExportState::Confirm { photos, existing };
-                } else {
-                    effects.push(open.start_export(photos, false));
-                }
+                open.request_export(only_selected, presets, &mut effects)?
             }
             Action::ConfirmExport { overwrite } => {
                 if let ExportState::Confirm { photos, .. } =
@@ -1009,74 +745,18 @@ impl App {
                 index,
                 pixels,
                 guess,
-            } => {
-                if let Some(photo) = open.photos.get_mut(index) {
-                    photo.thumbnail = pixels;
-                    photo.guess = guess;
-                }
-                if let Some(ImportProgress::Thumbnails {
-                    start,
-                    total,
-                    finished,
-                }) = &mut open.import_progress
-                    && (*start..*start + *total).contains(&index)
-                {
-                    *finished += 1;
-                    if *finished >= *total {
-                        open.import_progress = None;
-                    }
-                }
-            }
+            } => open.thumbnail_ready(index, pixels, guess),
             Action::PreviewReady {
                 generation,
                 index,
                 result,
-            } => {
-                // Drop it if another photo was picked in the meantime.
-                if generation == open.generation {
-                    open.preview_serial += 1;
-                    open.preview = Some(Preview {
-                        index,
-                        serial: open.preview_serial,
-                        pixels: result?,
-                    });
-                }
-            }
+            } => open.preview_ready(generation, index, result)?,
             Action::OriginalReady {
                 generation,
                 index,
                 result,
-            } => {
-                // Drop it if another photo was picked in the meantime.
-                if generation == open.original_generation {
-                    if let Err(error) = &result {
-                        log::error(error);
-                    }
-                    open.preview_serial += 1;
-                    open.original = Some(Original {
-                        index,
-                        jpeg: open.original_jpeg,
-                        serial: open.preview_serial,
-                        pixels: result,
-                    });
-                }
-            }
-            Action::ExportProgress(report) => {
-                if let ExportState::Running { report: slot, .. } = &mut open.export {
-                    *slot = Some(ReportView {
-                        finished: report.status.finished,
-                        progress: report.status.progress,
-                        running: report.status.running,
-                        remaining: report.remaining,
-                        idle: report.idle,
-                        cpu: report.cpu,
-                        memory: report.memory,
-                        memory_limit: report.memory_limit,
-                        gpu: report.gpu,
-                        low_memory: report.low_memory,
-                    });
-                }
-            }
+            } => open.original_ready(generation, index, result),
+            Action::ExportProgress(report) => open.export_progress(&report),
             Action::ExportFinished(result) => {
                 open.export = match result {
                     Ok((outcome, warnings)) => ExportState::Finished { outcome, warnings },
@@ -1085,6 +765,40 @@ impl App {
             }
         }
         Ok(effects)
+    }
+
+    /// Makes a new, empty project file and opens it.
+    fn new_project(&mut self, path: PathBuf) -> crate::Result<Vec<Effect>> {
+        let path = path.with_extension("amsil");
+        let name = path
+            .file_stem()
+            .map_or(t("이름 없음", "Untitled").into(), |n| {
+                n.to_string_lossy().into_owned()
+            });
+        let project = Project::new(&name);
+        project.save(&path)?;
+        self.enter(path, project)
+    }
+
+    /// The folder dialog closed: imports the folder picked, or makes it the export folder.
+    fn folder_picked(
+        &mut self,
+        generation: u64,
+        purpose: FolderPurpose,
+        path: Option<PathBuf>,
+    ) -> crate::Result<Vec<Effect>> {
+        let Some(open) = self.open.as_mut() else {
+            return Ok(Vec::new());
+        };
+        if open.project_generation != generation {
+            return Ok(Vec::new());
+        }
+        open.import_progress = None;
+        match (purpose, path) {
+            (FolderPurpose::Import, Some(path)) => self.try_handle(Action::ImportFolder(path)),
+            (FolderPurpose::Export, Some(path)) => self.try_handle(Action::SetExportFolder(path)),
+            (_, None) => Ok(Vec::new()),
+        }
     }
 
     /// Opens a project and enters the work screen. Rescans the folders to build the photo list.
@@ -1223,30 +937,6 @@ impl Open {
         self.project.save(&self.path)
     }
 
-    /// Appends the folder's photos to the list and returns requests to make their thumbnails.
-    fn add_photos(&mut self, folder: usize, files: Vec<PathBuf>) -> Effect {
-        let first = self.photos.len();
-        self.photos.extend(files.iter().map(|file| {
-            Photo {
-                folder,
-                // Always with `/`, whatever the system uses: a project made on Windows opens on Linux
-                // and the other way round.
-                relative: file
-                    .iter()
-                    .map(|part| part.to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join("/"),
-                thumbnail: None,
-                guess: None,
-            }
-        }));
-        Effect::Thumbnails(
-            (first..self.photos.len())
-                .map(|index| (index, self.photo_path(index)))
-                .collect(),
-        )
-    }
-
     /// What to apply to the photo: its saved edits with the preset worked in.
     pub fn recipe(&self, index: usize, presets: &[Preset]) -> Recipe {
         self.edit(index).recipe(presets)
@@ -1342,7 +1032,357 @@ impl Open {
         }
         Ok(())
     }
+}
 
+/// Importing folders, and closing the project.
+impl Open {
+    /// Saves the project before it is closed. Refuses while an export or an import is running.
+    fn close(&self) -> crate::Result<()> {
+        if matches!(self.export, ExportState::Running { .. }) {
+            return Err(text!(
+                "내보내는 중에는 프로젝트를 닫을 수 없습니다. 먼저 취소하세요.",
+                "The project cannot be closed while exporting. Cancel the export first.",
+            )
+            .into());
+        }
+        if self.import_progress.is_some() {
+            return Err(text!(
+                "폴더를 가져오는 중에는 프로젝트를 닫을 수 없습니다.",
+                "The project cannot be closed while a folder is being imported.",
+            )
+            .into());
+        }
+        self.save()
+    }
+
+    /// Opens the dialog to choose a folder.
+    fn pick_folder(&mut self, purpose: FolderPurpose, effects: &mut Vec<Effect>) {
+        if self.import_progress.is_none() {
+            self.import_progress = Some(ImportProgress::ChoosingFolder);
+            effects.push(Effect::PickFolder {
+                generation: self.project_generation,
+                purpose,
+            });
+        }
+    }
+
+    /// Starts looking for the photos in a folder to import.
+    fn import_folder(&mut self, path: PathBuf, effects: &mut Vec<Effect>) -> crate::Result<()> {
+        if self.import_progress.is_some() {
+            return Ok(());
+        }
+        if self
+            .project
+            .folders
+            .iter()
+            .any(|folder| folder.path == path)
+        {
+            return Err(text!(
+                "이미 가져온 폴더입니다",
+                "This folder has already been imported",
+            )
+            .into());
+        }
+        self.import_progress = Some(ImportProgress::Scanning {
+            visited: 0,
+            found: 0,
+        });
+        effects.push(Effect::ScanFolder {
+            generation: self.project_generation,
+            path,
+        });
+        Ok(())
+    }
+
+    /// How far the search for photos has come (importing a folder, or opening the project).
+    fn scan_progress(&mut self, generation: u64, visited: usize, found: usize) {
+        if self.project_generation == generation
+            && let Some(ImportProgress::Scanning {
+                visited: current_visited,
+                found: current_found,
+            }) = &mut self.import_progress
+        {
+            *current_visited = visited;
+            *current_found = found;
+        }
+    }
+
+    /// Adds a folder whose photos have been found to the project, and asks for their thumbnails.
+    fn folder_scanned(
+        &mut self,
+        generation: u64,
+        path: PathBuf,
+        result: std::result::Result<Vec<PathBuf>, Text>,
+        effects: &mut Vec<Effect>,
+    ) -> crate::Result<()> {
+        if self.project_generation != generation {
+            return Ok(());
+        }
+        let files = match result {
+            Ok(files) => files,
+            Err(error) => {
+                self.import_progress = None;
+                return Err(error.into());
+            }
+        };
+        if files.is_empty() {
+            self.import_progress = None;
+            let path = path.display();
+            return Err(text!(
+                format!("이 폴더에는 RAW 파일이 없습니다: {path}"),
+                format!("No RAW files in this folder: {path}"),
+            )
+            .into());
+        }
+        let folder = self.project.folders.len();
+        self.project.folders.push(Folder {
+            path,
+            photos: Default::default(),
+        });
+        if let Err(error) = self.save() {
+            self.project.folders.pop();
+            self.import_progress = None;
+            return Err(error);
+        }
+        let start = self.photos.len();
+        let list = self.add_photos(folder, files);
+        self.import_progress = Some(ImportProgress::Thumbnails {
+            start,
+            total: list.len(),
+            finished: 0,
+        });
+        effects.push(Effect::Thumbnails(list));
+        Ok(())
+    }
+
+    /// Lists the photos found in the folders of the project just opened, and asks for their
+    /// thumbnails. Returns a notice if some folders are not there any more.
+    fn project_scanned(
+        &mut self,
+        generation: u64,
+        results: Vec<(usize, std::result::Result<Vec<PathBuf>, Text>)>,
+        effects: &mut Vec<Effect>,
+    ) -> Option<String> {
+        if self.project_generation != generation {
+            return None;
+        }
+        let start = self.photos.len();
+        let mut wanted = Vec::new();
+        let mut missing = Vec::new();
+        for (folder, result) in results {
+            match result {
+                Ok(files) => wanted.extend(self.add_photos(folder, files)),
+                Err(_) => missing.push(self.project.folders[folder].path.display().to_string()),
+            }
+        }
+        self.import_progress = if wanted.is_empty() {
+            None
+        } else {
+            Some(ImportProgress::Thumbnails {
+                start,
+                total: wanted.len(),
+                finished: 0,
+            })
+        };
+        if !wanted.is_empty() {
+            effects.push(Effect::Thumbnails(wanted));
+        }
+        if missing.is_empty() {
+            return None;
+        }
+        let missing = missing.join(", ");
+        Some(t(
+            format!("폴더를 찾을 수 없습니다: {missing}"),
+            format!("Folder not found: {missing}"),
+        ))
+    }
+
+    /// Appends the folder's photos to the list and returns the thumbnails to make for them:
+    /// (photo index, file).
+    fn add_photos(&mut self, folder: usize, files: Vec<PathBuf>) -> Vec<(usize, PathBuf)> {
+        let first = self.photos.len();
+        self.photos.extend(files.iter().map(|file| {
+            Photo {
+                folder,
+                // Always with `/`, whatever the system uses: a project made on Windows opens on Linux
+                // and the other way round.
+                relative: file
+                    .iter()
+                    .map(|part| part.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+                thumbnail: None,
+                guess: None,
+            }
+        }));
+        (first..self.photos.len())
+            .map(|index| (index, self.photo_path(index)))
+            .collect()
+    }
+
+    /// Takes in a finished thumbnail, with the guess at what the photo shows.
+    fn thumbnail_ready(&mut self, index: usize, pixels: Option<Pixels>, guess: Option<Guess>) {
+        if let Some(photo) = self.photos.get_mut(index) {
+            photo.thumbnail = pixels;
+            photo.guess = guess;
+        }
+        if let Some(ImportProgress::Thumbnails {
+            start,
+            total,
+            finished,
+        }) = &mut self.import_progress
+            && (*start..*start + *total).contains(&index)
+        {
+            *finished += 1;
+            if *finished >= *total {
+                self.import_progress = None;
+            }
+        }
+    }
+}
+
+/// Choosing photos and what is shown of them.
+impl Open {
+    /// Makes the photo the current one (the one previewed), and selects it.
+    fn select(
+        &mut self,
+        index: usize,
+        extend: bool,
+        presets: &[Preset],
+        before: Before,
+        effects: &mut Vec<Effect>,
+    ) {
+        if index >= self.photos.len() {
+            return;
+        }
+        if !extend {
+            self.selected.clear();
+        }
+        self.selected.insert(index);
+        self.current = Some(index);
+        // Masks are per photo. Moving to another photo ends editing.
+        self.mask = None;
+        self.denoise_level = self.edit(index).denoise;
+        effects.push(self.request_preview(index, presets));
+        effects.extend(self.request_original(before));
+    }
+
+    /// Gives each selected photo the preset that fits what it shows.
+    fn apply_recommended(
+        &mut self,
+        presets: &[Preset],
+        effects: &mut Vec<Effect>,
+    ) -> crate::Result<()> {
+        for index in self.selected.clone() {
+            // Photos not yet classified are left alone.
+            let Some(guess) = self.photos[index].guess else {
+                continue;
+            };
+            let (folder, relative) = (
+                self.photos[index].folder,
+                self.photos[index].relative.clone(),
+            );
+            let mut edit = self.edit(index);
+            edit.preset = recommend::preset_for(presets, &guess).map(|preset| preset.id.clone());
+            self.project.set_edit(folder, &relative, edit);
+        }
+        self.save()?;
+        if let Some(current) = self.current {
+            effects.push(self.request_preview(current, presets));
+        }
+        Ok(())
+    }
+
+    /// Takes in a preview from the worker.
+    fn preview_ready(
+        &mut self,
+        generation: u64,
+        index: usize,
+        result: std::result::Result<Pixels, Text>,
+    ) -> crate::Result<()> {
+        // Drop it if another photo was picked in the meantime.
+        if generation == self.generation {
+            self.preview_serial += 1;
+            self.preview = Some(Preview {
+                index,
+                serial: self.preview_serial,
+                pixels: result?,
+            });
+        }
+        Ok(())
+    }
+
+    /// Takes in the unadjusted photo for the before pane (or the reason there is none).
+    fn original_ready(
+        &mut self,
+        generation: u64,
+        index: usize,
+        result: std::result::Result<Pixels, Text>,
+    ) {
+        // Drop it if another photo was picked in the meantime.
+        if generation == self.original_generation {
+            if let Err(error) = &result {
+                log::error(error);
+            }
+            self.preview_serial += 1;
+            self.original = Some(Original {
+                index,
+                jpeg: self.original_jpeg,
+                serial: self.preview_serial,
+                pixels: result,
+            });
+        }
+    }
+}
+
+/// Exporting.
+impl Open {
+    /// Starts exporting every photo, or only the selected ones. If some output files are there
+    /// already, asks what to do with them first.
+    fn request_export(
+        &mut self,
+        only_selected: bool,
+        presets: &[Preset],
+        effects: &mut Vec<Effect>,
+    ) -> crate::Result<()> {
+        if !matches!(
+            self.export,
+            ExportState::Idle | ExportState::Finished { .. } | ExportState::Failed(_)
+        ) {
+            return Ok(());
+        }
+        let Some(out) = self.project.export.folder.clone() else {
+            return Err(text!("출력 폴더를 먼저 정하세요", "Choose an output folder first").into());
+        };
+        let names = self.project.export_names();
+        let photos: Vec<export::Photo> = (0..self.photos.len())
+            .filter(|index| !only_selected || self.selected.contains(index))
+            .map(|index| {
+                let photo = &self.photos[index];
+                export::Photo {
+                    input: self.photo_path(index),
+                    output: crate::job::output_path(
+                        &out.join(&names[photo.folder]),
+                        Path::new(&photo.relative),
+                        self.project.export.format.extension(),
+                    ),
+                    recipe: self.recipe(index, presets),
+                }
+            })
+            .collect();
+        if photos.is_empty() {
+            return Err(text!("내보낼 사진이 없습니다", "No photos to export").into());
+        }
+        let existing = photos.iter().filter(|photo| photo.output.exists()).count();
+        if existing > 0 {
+            self.export = ExportState::Confirm { photos, existing };
+        } else {
+            effects.push(self.start_export(photos, false));
+        }
+        Ok(())
+    }
+
+    /// Starts the export itself.
     fn start_export(&mut self, photos: Vec<export::Photo>, overwrite: bool) -> Effect {
         self.export = ExportState::Running {
             total: photos.len(),
@@ -1359,6 +1399,24 @@ impl Open {
             ..export::Settings::default()
         };
         Effect::Export { photos, settings }
+    }
+
+    /// Takes in how far the export has come.
+    fn export_progress(&mut self, report: &Report) {
+        if let ExportState::Running { report: slot, .. } = &mut self.export {
+            *slot = Some(ReportView {
+                finished: report.status.finished,
+                progress: report.status.progress,
+                running: report.status.running,
+                remaining: report.remaining,
+                idle: report.idle,
+                cpu: report.cpu,
+                memory: report.memory,
+                memory_limit: report.memory_limit,
+                gpu: report.gpu,
+                low_memory: report.low_memory,
+            });
+        }
     }
 }
 

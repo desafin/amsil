@@ -72,6 +72,21 @@ impl Capture {
             ..Self::default()
         }
     }
+
+    /// The same settings with every value brought into its selectable range.
+    pub fn clamped(self) -> Self {
+        Self {
+            iterations: self
+                .iterations
+                .clamp(*ITERATIONS.start(), *ITERATIONS.end()),
+            radius: self.radius.map(|r| r.clamp(*RADIUS.start(), *RADIUS.end())),
+            threshold: self
+                .threshold
+                .map(|t| t.clamp(*THRESHOLD.start(), *THRESHOLD.end())),
+            corner: self.corner.clamp(*CORNER.start(), *CORNER.end()),
+            ..self
+        }
+    }
 }
 
 /// Sharpening area view: how the preview shows where capture sharpening applies.
@@ -789,6 +804,36 @@ fn deconvolve(
 mod tests {
     use super::*;
     use std::borrow::Cow;
+
+    #[test]
+    fn values_outside_the_selectable_range_are_brought_to_its_ends() {
+        let wild = Capture {
+            enabled: false,
+            iterations: 500,
+            radius: Some(0.1),
+            threshold: Some(9.0),
+            corner: -3.0,
+            auto_stop: false,
+        };
+        assert_eq!(
+            wild.clamped(),
+            Capture {
+                enabled: false,
+                iterations: 100,
+                radius: Some(0.4),
+                threshold: Some(2.0),
+                corner: -0.5,
+                auto_stop: false,
+            }
+        );
+        // Values in range, and ones left for the photo to decide, stay as they are.
+        let fine = Capture {
+            radius: None,
+            threshold: None,
+            ..Capture::default()
+        };
+        assert_eq!(fine.clamped(), fine);
+    }
 
     fn sensor(cfa: &[f32], width: usize, height: usize) -> Sensor<'_> {
         Sensor {
