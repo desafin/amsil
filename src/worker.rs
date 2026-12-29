@@ -1,14 +1,14 @@
 //! Runs an `Effect` on a background thread and sends the result back as an `Action`.
 
-use crate::app::{Action, Backend, Effect};
-use crate::capture::Capture;
+use crate::app::{Action, Backend, Effect, FolderPurpose};
+use crate::capture::{Capture, CaptureView};
 use crate::gpu::Denoiser;
 use crate::lang::Text;
 use crate::lut::Lut;
 use crate::mask::{self, Segmenter};
 use crate::recommend::{self, Classifier};
 use crate::skin::{self, SkinFinder};
-use crate::{cache, export, preview, raw};
+use crate::{cache, export, job, preview, raw};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -163,22 +163,19 @@ impl Workers {
     /// Loads the models to check whether the GPU can be used. Done at startup and on language
     /// change.
     fn probe_backend(&self) {
-        let workers = self.clone();
-        std::thread::spawn(move || {
-            let backend = match workers.denoiser.get() {
-                Ok(denoiser) => match export::cpu_notice(&denoiser.lock().unwrap()) {
-                    Some(notice) => Backend::Cpu(notice),
-                    None => Backend::Gpu,
-                },
-                Err(reason) => Backend::Unavailable(reason),
-            };
-            workers.send(Action::Backend(backend));
-            workers.send(Action::Recommender(workers.classifier.get().err()));
-            // The mask model is large and many people never use it. Only check that the file
-            // exists here.
-            workers.send(Action::Segmenter(mask::missing()));
-            workers.send(Action::SkinModel(skin::missing()));
-        });
+        let backend = match self.denoiser.get() {
+            Ok(denoiser) => match export::cpu_notice(&denoiser.lock().unwrap()) {
+                Some(notice) => Backend::Cpu(notice),
+                None => Backend::Gpu,
+            },
+            Err(reason) => Backend::Unavailable(reason),
+        };
+        self.send(Action::Backend(backend));
+        self.send(Action::Recommender(self.classifier.get().err()));
+        // The mask model is large and many people never use it. Only check that the file exists
+        // here.
+        self.send(Action::Segmenter(mask::missing()));
+        self.send(Action::SkinModel(skin::missing()));
     }
 
     /// Computes the areas for a preview (mask selections, skin). The models are loaded only for a
@@ -302,107 +299,23 @@ impl Workers {
         Ok(lut)
     }
 
+    /// Starts the work an effect asks for and returns at once. Each job runs on a thread of its own
+    /// and reports back with `send`.
     pub fn run(&self, effect: Effect) {
         let workers = self.clone();
         match effect {
             Effect::PickFolder {
                 generation,
                 purpose,
-            } => {
-                std::thread::spawn(move || {
-                    let path = pollster::block_on(rfd::AsyncFileDialog::new().pick_folder())
-                        .map(|folder| folder.path().to_owned());
-                    workers.send(Action::FolderPicked {
-                        generation,
-                        purpose,
-                        path,
-                    });
-                });
-            }
+            } => background(move || workers.pick_folder(generation, purpose)),
             Effect::ScanFolder { generation, path } => {
-                std::thread::spawn(move || {
-                    let mut last_report = std::time::Instant::now();
-                    let result = crate::job::scan_with_progress(&path, |visited, found| {
-                        if last_report.elapsed() >= std::time::Duration::from_millis(250) {
-                            last_report = std::time::Instant::now();
-                            workers.send(Action::FolderScanProgress {
-                                generation,
-                                visited,
-                                found,
-                            });
-                        }
-                    })
-                    .map_err(|error| Text::of(&error));
-                    workers.send(Action::FolderScanFinished {
-                        generation,
-                        path,
-                        result,
-                    });
-                });
+                background(move || workers.scan_folder(generation, path))
             }
             Effect::ScanProject {
                 generation,
                 folders,
-            } => {
-                std::thread::spawn(move || {
-                    let mut visited = 0;
-                    let mut found = 0;
-                    let mut last_report = std::time::Instant::now();
-                    let results = folders
-                        .into_iter()
-                        .map(|(index, path)| {
-                            let mut folder_visited = 0;
-                            let mut folder_found = 0;
-                            let result = crate::job::scan_with_progress(&path, |seen, raw| {
-                                folder_visited = seen;
-                                folder_found = raw;
-                                if last_report.elapsed() >= std::time::Duration::from_millis(250) {
-                                    last_report = std::time::Instant::now();
-                                    workers.send(Action::ProjectScanProgress {
-                                        generation,
-                                        visited: visited + seen,
-                                        found: found + raw,
-                                    });
-                                }
-                            })
-                            .map_err(|error| Text::of(&error));
-                            visited += folder_visited;
-                            found += folder_found;
-                            (index, result)
-                        })
-                        .collect();
-                    workers.send(Action::ProjectScanFinished {
-                        generation,
-                        results,
-                    });
-                });
-            }
-            Effect::Thumbnails(list) => {
-                std::thread::spawn(move || {
-                    // Without the classification model, only make the thumbnail.
-                    let classifier = workers.classifier.get().ok();
-                    list.into_par_iter().for_each(|(index, path)| {
-                        // Read one image large enough to classify, classify it, then shrink it to
-                        // thumbnail size.
-                        let picture = preview::thumbnail(&path, CLASSIFY_SIDE).ok().flatten();
-                        let guess = picture.as_ref().zip(classifier.as_ref()).and_then(
-                            |(picture, classifier)| {
-                                classifier.lock().unwrap().classify(picture).ok()
-                            },
-                        );
-                        let pixels =
-                            picture.map(|picture| match picture.fit_within(THUMBNAIL_SIDE) {
-                                Some(small) => small,
-                                None => picture,
-                            });
-                        workers.send(Action::Thumbnail {
-                            index,
-                            pixels,
-                            guess,
-                        });
-                    });
-                });
-            }
+            } => background(move || workers.scan_project(generation, folders)),
+            Effect::Thumbnails(list) => background(move || workers.thumbnails(list)),
             Effect::Preview {
                 generation,
                 index,
@@ -411,145 +324,11 @@ impl Workers {
                 overlay,
                 capture_view,
             } => {
+                // Noted here, not on the new thread: requests still at work give way at once.
                 self.latest_preview.store(generation, SeqCst);
-                std::thread::spawn(move || {
-                    // If a newer request arrived in the meantime, drop this one.
-                    let stale = || workers.latest_preview.load(SeqCst) != generation;
-                    let send = |pixels| {
-                        workers.send(Action::PreviewReady {
-                            generation,
-                            index,
-                            result: Ok(pixels),
-                        });
-                    };
-                    let result = (|| -> std::result::Result<(), Text> {
-                        // A photo that must be read first takes a while. Meanwhile show the preview
-                        // saved last time, if it was made with these same edits; otherwise a
-                        // rough half-size one.
-                        let key = workers.preview_cache.as_ref().and_then(|dir| {
-                            // Area views (mask, sharpening) are passing states: not kept.
-                            if overlay.is_some() || capture_view.is_some() {
-                                return None;
-                            }
-                            // The whole recipe, so a setting added later is part of it too.
-                            let look = format!("{recipe:?}");
-                            let files: Vec<&Path> =
-                                recipe.lut.iter().map(|(file, _)| file.as_path()).collect();
-                            cache::key(dir, &path, &look, &files)
-                        });
-                        let lut = match &recipe.lut {
-                            Some((file, _)) => Some(workers.lut(file)?),
-                            None => None,
-                        };
-                        let look = export::Look {
-                            lut: lut.as_deref(),
-                            overlay,
-                            capture_view,
-                            ..export::Look::new(&recipe)
-                        };
-                        let (mut shown, mut decoded) = (false, None);
-                        if !workers.is_loaded(&path, recipe.denoise) {
-                            if let Some(saved) = key.as_ref().and_then(cache::load) {
-                                send(saved);
-                            } else {
-                                let raw = raw::decode(&path).map_err(|e| Text::of(&e))?;
-                                if stale() {
-                                    return Ok(());
-                                }
-                                // Masks and skin need the models and the full picture: left out.
-                                let plain = export::Recipe {
-                                    masks: Vec::new(),
-                                    skin: 0.0,
-                                    ..recipe.clone()
-                                };
-                                let rough = export::Look {
-                                    recipe: &plain,
-                                    overlay: None,
-                                    capture_view: None,
-                                    ..look
-                                };
-                                let quick = export::quick(&raw);
-                                let small = preview::downscale(&quick.cam, QUICK_SIDE);
-                                let picture = quick.develop(
-                                    small.as_ref().unwrap_or(&quick.cam),
-                                    rough,
-                                    &export::Areas::default(),
-                                );
-                                send(preview::shrink(&picture, usize::MAX));
-                                decoded = Some(raw);
-                            }
-                            shown = true;
-                            if stale() {
-                                return Ok(());
-                            }
-                        }
-                        let Some((base, new)) =
-                            workers.base(&path, recipe.denoise, decoded, &stale)?
-                        else {
-                            return Ok(());
-                        };
-                        if new {
-                            let (radius, threshold) = base.read.auto();
-                            workers.send(Action::CaptureAuto {
-                                index,
-                                radius,
-                                threshold,
-                            });
-                        }
-                        if stale() {
-                            return Ok(());
-                        }
-                        let base = workers.sharpened(&base, &recipe.capture);
-                        if stale() {
-                            return Ok(());
-                        }
-                        let areas = workers.areas(&base, look)?;
-                        if stale() {
-                            return Ok(());
-                        }
-                        // Show a scaled-down copy quickly first, then remake it at full size. Not
-                        // when a first picture of this photo is already up: the full one is next.
-                        if let Some(small) = &base.small
-                            && !shown
-                        {
-                            send(preview::shrink(
-                                &base.loaded.develop(small, look, &areas),
-                                usize::MAX,
-                            ));
-                            if stale() {
-                                return Ok(());
-                            }
-                        }
-                        let full = base.loaded.develop(&base.loaded.cam, look, &areas);
-                        if !stale() {
-                            let pixels =
-                                preview::shrink(&full, workers.preview_side.load(SeqCst) as usize);
-                            // Keep it for the next time this photo is opened. Failing to (a full
-                            // disk, say) only costs that head start.
-                            let kept = key.map(|key| (key, pixels.clone()));
-                            send(pixels);
-                            if let Some((key, pixels)) = kept
-                                && !stale()
-                                && let Err(error) = cache::store(&key, &pixels)
-                            {
-                                crate::log::warn(format_args!(
-                                    "Could not save the preview of {}: {error}",
-                                    path.display()
-                                ));
-                            }
-                        }
-                        Ok(())
-                    })();
-                    if let Err(error) = result
-                        && !stale()
-                    {
-                        workers.send(Action::PreviewReady {
-                            generation,
-                            index,
-                            result: Err(error),
-                        });
-                    }
-                });
+                background(move || {
+                    workers.preview(generation, index, &path, &recipe, overlay, capture_view)
+                })
             }
             Effect::Original {
                 generation,
@@ -558,93 +337,352 @@ impl Workers {
                 jpeg,
             } => {
                 self.latest_original.store(generation, SeqCst);
-                std::thread::spawn(move || {
-                    let stale = || workers.latest_original.load(SeqCst) != generation;
-                    let _one_at_a_time = workers.original_lock.lock().unwrap();
-                    // If a newer request arrived while waiting, don't read.
-                    if stale() {
-                        return;
-                    }
-                    // The loaded photo (`base`) belongs to the after-adjustment preview, so leave
-                    // it alone. Changing it here would make the after side denoise again.
-                    let side = workers.preview_side.load(SeqCst) as usize;
-                    if let Some(jpeg) = jpeg {
-                        let result = camera_jpeg(&jpeg, side);
-                        if !stale() {
-                            workers.send(Action::OriginalReady {
-                                generation,
-                                index,
-                                result,
-                            });
-                        }
-                        return;
-                    }
-                    // No capture sharpening on the before image either (so the effect shows when
-                    // comparing).
-                    let result =
-                        export::load(&path, None, &crate::capture::Capture::off(), &|_| {})
-                            .map(|loaded| {
-                                let plain = export::Recipe::new(crate::edit::Params::default());
-                                let full = loaded.develop(
-                                    &loaded.cam,
-                                    export::Look::new(&plain),
-                                    &export::Areas::default(),
-                                );
-                                preview::shrink(&full, workers.preview_side.load(SeqCst) as usize)
-                            })
-                            .map_err(|e| Text::of(&e));
-                    if !stale() {
-                        workers.send(Action::OriginalReady {
-                            generation,
-                            index,
-                            result,
-                        });
-                    }
-                });
+                background(move || workers.original(generation, index, &path, jpeg.as_deref()))
             }
             Effect::Export { photos, settings } => {
+                // Here, not on the new thread: a cancel that follows right away must stay set.
                 self.cancel.store(false, SeqCst);
-                std::thread::spawn(move || {
-                    let result = (|| {
-                        let needs_model = photos.iter().any(|photo| photo.recipe.denoise > 0.0);
-                        let denoiser = if needs_model {
-                            Some(workers.denoiser.get()?)
-                        } else {
-                            None
-                        };
-                        // If the mask or skin model fails to load, only photos that use it fail,
-                        // with that reason.
-                        let segmenter = if photos.iter().any(|photo| !photo.recipe.masks.is_empty())
-                        {
-                            workers.segmenter.get().ok()
-                        } else {
-                            None
-                        };
-                        let skin_finder = if photos.iter().any(|photo| photo.recipe.skin > 0.0) {
-                            workers.skin_finder.get().ok()
-                        } else {
-                            None
-                        };
-                        export::run(
-                            &photos,
-                            &settings,
-                            denoiser.as_deref(),
-                            segmenter.as_deref(),
-                            skin_finder.as_deref(),
-                            &workers.cancel,
-                            |report| {
-                                workers.send(Action::ExportProgress(*report));
-                            },
-                        )
-                        .map_err(|e| Text::of(&e))
-                    })();
+                background(move || {
+                    let result = workers.export(&photos, &settings);
                     workers.send(Action::ExportFinished(result));
-                });
+                })
             }
             Effect::CancelExport => self.cancel.store(true, SeqCst),
-            Effect::ProbeBackend => self.probe_backend(),
+            Effect::ProbeBackend => background(move || workers.probe_backend()),
         }
     }
+
+    fn pick_folder(&self, generation: u64, purpose: FolderPurpose) {
+        let path = pollster::block_on(rfd::AsyncFileDialog::new().pick_folder())
+            .map(|folder| folder.path().to_owned());
+        self.send(Action::FolderPicked {
+            generation,
+            purpose,
+            path,
+        });
+    }
+
+    /// Looks for the RAW files in a folder being imported.
+    fn scan_folder(&self, generation: u64, path: PathBuf) {
+        let mut last_report = std::time::Instant::now();
+        let result = job::scan_with_progress(&path, |visited, found| {
+            if last_report.elapsed() >= std::time::Duration::from_millis(250) {
+                last_report = std::time::Instant::now();
+                self.send(Action::FolderScanProgress {
+                    generation,
+                    visited,
+                    found,
+                });
+            }
+        })
+        .map_err(|error| Text::of(&error));
+        self.send(Action::FolderScanFinished {
+            generation,
+            path,
+            result,
+        });
+    }
+
+    /// Looks for the RAW files in every folder of a project being opened.
+    fn scan_project(&self, generation: u64, folders: Vec<(usize, PathBuf)>) {
+        let mut visited = 0;
+        let mut found = 0;
+        let mut last_report = std::time::Instant::now();
+        let results = folders
+            .into_iter()
+            .map(|(index, path)| {
+                let mut folder_visited = 0;
+                let mut folder_found = 0;
+                let result = job::scan_with_progress(&path, |seen, raw| {
+                    folder_visited = seen;
+                    folder_found = raw;
+                    if last_report.elapsed() >= std::time::Duration::from_millis(250) {
+                        last_report = std::time::Instant::now();
+                        self.send(Action::ProjectScanProgress {
+                            generation,
+                            visited: visited + seen,
+                            found: found + raw,
+                        });
+                    }
+                })
+                .map_err(|error| Text::of(&error));
+                visited += folder_visited;
+                found += folder_found;
+                (index, result)
+            })
+            .collect();
+        self.send(Action::ProjectScanFinished {
+            generation,
+            results,
+        });
+    }
+
+    /// Makes the thumbnail of each (photo index, file) and guesses what the photo shows.
+    fn thumbnails(&self, list: Vec<(usize, PathBuf)>) {
+        // Without the classification model, only make the thumbnail.
+        let classifier = self.classifier.get().ok();
+        list.into_par_iter().for_each(|(index, path)| {
+            // Read one image large enough to classify, classify it, then shrink it to thumbnail
+            // size.
+            let picture = preview::thumbnail(&path, CLASSIFY_SIDE).ok().flatten();
+            let guess =
+                picture
+                    .as_ref()
+                    .zip(classifier.as_ref())
+                    .and_then(|(picture, classifier)| {
+                        classifier.lock().unwrap().classify(picture).ok()
+                    });
+            let pixels = picture.map(|picture| match picture.fit_within(THUMBNAIL_SIDE) {
+                Some(small) => small,
+                None => picture,
+            });
+            self.send(Action::Thumbnail {
+                index,
+                pixels,
+                guess,
+            });
+        });
+    }
+
+    /// Makes the preview of a photo and sends it as `Action::PreviewReady`, in steps so that
+    /// something shows early: a first picture of a photo that still has to be read, a scaled-down
+    /// copy, then the full one. Once a newer request has arrived, this one stops at its next step
+    /// and sends nothing more.
+    fn preview(
+        &self,
+        generation: u64,
+        index: usize,
+        path: &Path,
+        recipe: &export::Recipe,
+        overlay: Option<usize>,
+        capture_view: Option<CaptureView>,
+    ) {
+        let stale = || self.latest_preview.load(SeqCst) != generation;
+        // Between steps: `live()?` ends the request if a newer one has arrived.
+        let live = || if stale() { Err(Stop::Stale) } else { Ok(()) };
+        let show = |pixels| {
+            self.send(Action::PreviewReady {
+                generation,
+                index,
+                result: Ok(pixels),
+            });
+        };
+        let steps = || -> std::result::Result<(), Stop> {
+            // Area views (mask, sharpening) are passing states: not kept.
+            let key = if overlay.is_some() || capture_view.is_some() {
+                None
+            } else {
+                self.preview_key(path, recipe)
+            };
+            let lut = match &recipe.lut {
+                Some((file, _)) => Some(self.lut(file)?),
+                None => None,
+            };
+            let look = export::Look {
+                lut: lut.as_deref(),
+                overlay,
+                capture_view,
+                ..export::Look::new(recipe)
+            };
+
+            // A photo that must be read first takes a while. Meanwhile show the preview saved last
+            // time, if it was made with this same recipe; otherwise a rough half-size one.
+            let (mut shown, mut decoded) = (false, None);
+            if !self.is_loaded(path, recipe.denoise) {
+                match key.as_ref().and_then(cache::load) {
+                    Some(saved) => show(saved),
+                    None => {
+                        let raw = raw::decode(path).map_err(|e| Text::of(&e))?;
+                        live()?;
+                        show(rough_picture(&raw, look));
+                        decoded = Some(raw);
+                    }
+                }
+                shown = true;
+                live()?;
+            }
+
+            let Some((base, new)) = self.base(path, recipe.denoise, decoded, &stale)? else {
+                return Err(Stop::Stale);
+            };
+            if new {
+                let (radius, threshold) = base.read.auto();
+                self.send(Action::CaptureAuto {
+                    index,
+                    radius,
+                    threshold,
+                });
+            }
+            live()?;
+            let base = self.sharpened(&base, &recipe.capture);
+            live()?;
+            let areas = self.areas(&base, look)?;
+            live()?;
+
+            // Show a scaled-down copy quickly first, then remake it at full size. Not when a first
+            // picture of this photo is already up: the full one is next.
+            if let Some(small) = &base.small
+                && !shown
+            {
+                let quick = base.loaded.develop(small, look, &areas);
+                show(preview::shrink(&quick, usize::MAX));
+                live()?;
+            }
+            let full = base.loaded.develop(&base.loaded.cam, look, &areas);
+            live()?;
+            let pixels = preview::shrink(&full, self.preview_side.load(SeqCst) as usize);
+            // Keep it for the next time this photo is opened. Failing to (a full disk, say) only
+            // costs that head start.
+            let kept = key.map(|key| (key, pixels.clone()));
+            show(pixels);
+            if let Some((key, pixels)) = kept
+                && !stale()
+                && let Err(error) = cache::store(&key, &pixels)
+            {
+                crate::log::warn(format_args!(
+                    "Could not save the preview of {}: {error}",
+                    path.display()
+                ));
+            }
+            Ok(())
+        };
+        if let Err(Stop::Failed(error)) = steps()
+            && !stale()
+        {
+            self.send(Action::PreviewReady {
+                generation,
+                index,
+                result: Err(error),
+            });
+        }
+    }
+
+    /// Where the finished preview of a photo developed with this recipe is kept between sessions.
+    /// None if previews are not kept.
+    fn preview_key(&self, path: &Path, recipe: &export::Recipe) -> Option<cache::Key> {
+        let dir = self.preview_cache.as_ref()?;
+        // The whole recipe, so a setting added later is part of it too.
+        let look = format!("{recipe:?}");
+        let files: Vec<&Path> = recipe.lut.iter().map(|(file, _)| file.as_path()).collect();
+        cache::key(dir, path, &look, &files)
+    }
+
+    /// Makes the photo with no adjustments (the before pane of the comparison) and sends it as
+    /// `Action::OriginalReady`: the camera JPEG if `jpeg` is given, otherwise the RAW.
+    fn original(&self, generation: u64, index: usize, path: &Path, jpeg: Option<&Path>) {
+        let stale = || self.latest_original.load(SeqCst) != generation;
+        let _one_at_a_time = self.original_lock.lock().unwrap();
+        // If a newer request arrived while waiting, don't read.
+        if stale() {
+            return;
+        }
+        // The loaded photo (`base`) belongs to the after-adjustment preview, so leave it alone.
+        // Changing it here would make the after side denoise again.
+        let result = match jpeg {
+            Some(jpeg) => camera_jpeg(jpeg, self.preview_side.load(SeqCst) as usize),
+            // No capture sharpening on the before image either (so the effect shows when
+            // comparing).
+            None => export::load(path, None, &Capture::off(), &|_| {})
+                .map(|loaded| {
+                    let plain = export::Recipe::new(crate::edit::Params::default());
+                    let full = loaded.develop(
+                        &loaded.cam,
+                        export::Look::new(&plain),
+                        &export::Areas::default(),
+                    );
+                    preview::shrink(&full, self.preview_side.load(SeqCst) as usize)
+                })
+                .map_err(|e| Text::of(&e)),
+        };
+        if !stale() {
+            self.send(Action::OriginalReady {
+                generation,
+                index,
+                result,
+            });
+        }
+    }
+
+    /// Converts the photos, loading the models they need first. Progress goes out as
+    /// `Action::ExportProgress`.
+    fn export(
+        &self,
+        photos: &[export::Photo],
+        settings: &export::Settings,
+    ) -> std::result::Result<(job::Outcome, export::Warnings), Text> {
+        let needs_model = photos.iter().any(|photo| photo.recipe.denoise > 0.0);
+        let denoiser = if needs_model {
+            Some(self.denoiser.get()?)
+        } else {
+            None
+        };
+        // If the mask or skin model fails to load, only photos that use it fail, with that reason.
+        let segmenter = if photos.iter().any(|photo| !photo.recipe.masks.is_empty()) {
+            self.segmenter.get().ok()
+        } else {
+            None
+        };
+        let skin_finder = if photos.iter().any(|photo| photo.recipe.skin > 0.0) {
+            self.skin_finder.get().ok()
+        } else {
+            None
+        };
+        export::run(
+            photos,
+            settings,
+            denoiser.as_deref(),
+            segmenter.as_deref(),
+            skin_finder.as_deref(),
+            &self.cancel,
+            |report| {
+                self.send(Action::ExportProgress(*report));
+            },
+        )
+        .map_err(|e| Text::of(&e))
+    }
+}
+
+/// Runs a job on a thread of its own. Nothing waits for it: a job reports back with
+/// `Workers::send`.
+fn background(job: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(job);
+}
+
+/// Why a preview request ended before its preview was made.
+enum Stop {
+    /// A newer request has arrived, so nobody is waiting for this one.
+    Stale,
+    Failed(Text),
+}
+
+impl From<Text> for Stop {
+    fn from(reason: Text) -> Self {
+        Stop::Failed(reason)
+    }
+}
+
+/// A first picture straight from the decoded RAW: half size, not demosaiced, and without the masks
+/// and skin adjustment of `look` (those need the models and the full picture).
+fn rough_picture(raw: &raw::Raw, look: export::Look) -> preview::Pixels {
+    let plain = export::Recipe {
+        masks: Vec::new(),
+        skin: 0.0,
+        ..look.recipe.clone()
+    };
+    let rough = export::Look {
+        recipe: &plain,
+        overlay: None,
+        capture_view: None,
+        ..look
+    };
+    let quick = export::quick(raw);
+    let small = preview::downscale(&quick.cam, QUICK_SIDE);
+    let picture = quick.develop(
+        small.as_ref().unwrap_or(&quick.cam),
+        rough,
+        &export::Areas::default(),
+    );
+    preview::shrink(&picture, usize::MAX)
 }
 
 /// Rotates the camera JPEG to its EXIF orientation and scales it so the long side fits in `side`
