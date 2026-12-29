@@ -616,10 +616,11 @@ mod tests {
             ];
             for (label, layout, dark) in frames {
                 let frame = Frame { layout, dark };
-                let look = crate::export::Look {
-                    frame: Some(&frame),
-                    ..crate::export::Look::new(&params)
+                let recipe = crate::export::Recipe {
+                    frame: Some(frame),
+                    ..crate::export::Recipe::new(params)
                 };
+                let look = crate::export::Look::new(&recipe);
                 let pixels = crate::preview::shrink(
                     &loaded.develop(&small, look, &crate::export::Areas::default()),
                     usize::MAX,

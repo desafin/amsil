@@ -6,7 +6,7 @@
 
 use crate::capture::{self, Capture, CaptureView};
 use crate::edit::Params;
-use crate::export::{self, Report};
+use crate::export::{self, Recipe, Report};
 use crate::frame::Frame;
 use crate::job::Outcome;
 use crate::lang::{self, Lang, Text, t, text};
@@ -380,21 +380,10 @@ pub enum Effect {
         generation: u64,
         index: usize,
         path: PathBuf,
-        denoise: f32,
-        /// Adjustment values (preset × strength + manual adjustments).
-        params: Params,
-        /// LUT file and strength, applied last.
-        lut: Option<(PathBuf, f32)>,
-        /// Frame around the photo.
-        frame: Option<Frame>,
-        /// Local adjustment masks.
-        masks: Vec<Mask>,
+        /// What to apply to the photo.
+        recipe: Recipe,
         /// Tints the area selected by the mask with this index red.
         overlay: Option<usize>,
-        /// Skin retouching strength.
-        skin: f32,
-        /// Capture sharpening (RAW stage).
-        capture: Capture,
         /// Whether to show where capture sharpening applies.
         capture_view: Option<CaptureView>,
     },
@@ -985,13 +974,7 @@ impl App {
                                 Path::new(&photo.relative),
                                 open.project.export.format.extension(),
                             ),
-                            denoise: open.edit(index).denoise,
-                            params: open.params(index, &self.presets),
-                            lut: open.lut(index),
-                            frame: open.edit(index).frame,
-                            masks: open.edit(index).masks,
-                            skin: open.edit(index).skin,
-                            capture: open.edit(index).capture,
+                            recipe: open.recipe(index, &self.presets),
                         }
                     })
                     .collect();
@@ -1264,40 +1247,28 @@ impl Open {
         )
     }
 
-    /// Final adjustment values to apply to the photo.
-    pub fn params(&self, index: usize, presets: &[Preset]) -> Params {
-        let edit = self.edit(index);
-        preset::resolve(presets, edit.preset.as_deref(), edit.strength, &edit.adjust)
-    }
-
-    /// LUT file and strength to apply to the photo.
-    fn lut(&self, index: usize) -> Option<(PathBuf, f32)> {
-        self.edit(index).lut.map(|lut| (lut.file, lut.strength))
+    /// What to apply to the photo: its saved edits with the preset worked in.
+    pub fn recipe(&self, index: usize, presets: &[Preset]) -> Recipe {
+        self.edit(index).recipe(presets)
     }
 
     fn request_preview(&mut self, index: usize, presets: &[Preset]) -> Effect {
         self.generation += 1;
-        let edit = self.edit(index);
-        // While editing a mask or comparing before/after, show it without the frame (so clicks line
-        // up and both panes are the same size).
+        let mut recipe = self.recipe(index, presets);
         let editing = self.mask.filter(|_| self.current == Some(index));
+        // While editing a mask or comparing before/after, show it without the frame (so clicks line
+        // up and both panes are the same size). Likewise while viewing where sharpening applies, so
+        // the overlay lines up with the photo.
+        if editing.is_some() || self.compare || self.capture_view.is_some() {
+            recipe.frame = None;
+        }
         Effect::Preview {
             generation: self.generation,
             index,
             path: self.photo_path(index),
-            denoise: edit.denoise,
-            params: self.params(index, presets),
-            lut: self.lut(index),
-            // Drop the frame while viewing an area (mask, sharpening) so the overlay lines up with
-            // the photo.
-            frame: edit
-                .frame
-                .filter(|_| editing.is_none() && !self.compare && self.capture_view.is_none()),
-            masks: edit.masks,
             overlay: editing.filter(|_| self.show_mask),
-            skin: edit.skin,
-            capture: edit.capture,
-            capture_view: self.capture_view.filter(|_| edit.capture.enabled),
+            capture_view: self.capture_view.filter(|_| recipe.capture.enabled),
+            recipe,
         }
     }
 
@@ -1665,7 +1636,7 @@ mod tests {
             Effect::Preview {
                 index: 2,
                 path,
-                denoise,
+                recipe,
                 ..
             },
         ] = &effects[..]
@@ -1673,7 +1644,7 @@ mod tests {
             panic!("{effects:?}")
         };
         assert_eq!(path, &fx.dir.join("사진/sub/b.ARW"));
-        assert_eq!(*denoise, 0.0);
+        assert_eq!(recipe.denoise, 0.0);
 
         fx.app.handle(Action::Select {
             index: 0,
@@ -1885,7 +1856,7 @@ mod tests {
         fx.app.handle(Action::SetFrame(Some(frame)));
         let shown_frame = |effects: &[Effect]| {
             effects.iter().find_map(|effect| match effect {
-                Effect::Preview { frame, .. } => Some(*frame),
+                Effect::Preview { recipe, .. } => Some(recipe.frame),
                 _ => None,
             })
         };
@@ -1968,7 +1939,7 @@ mod tests {
             [0.8, 0.0, 0.8]
         );
         assert!(
-            matches!(&effects[..], [Effect::Preview { index: 2, denoise, .. }] if *denoise == 0.8),
+            matches!(&effects[..], [Effect::Preview { index: 2, recipe, .. }] if recipe.denoise == 0.8),
             "{effects:?}"
         );
         let saved = Project::load(&fx.open().path).unwrap();
@@ -2031,13 +2002,16 @@ mod tests {
             .params;
         let [
             Effect::Preview {
-                index: 2, params, ..
+                index: 2, recipe, ..
             },
         ] = &effects[..]
         else {
             panic!("{effects:?}")
         };
-        assert_eq!(*params, food, "preview uses the preset-applied values");
+        assert_eq!(
+            recipe.params, food,
+            "preview uses the preset-applied values"
+        );
         assert_eq!(
             Project::load(&fx.open().path)
                 .unwrap()
@@ -2075,10 +2049,10 @@ mod tests {
         });
         assert_eq!(fx.open().edit(0).strength, 0.5);
         assert_eq!(on_disk(&fx).strength, 1.0);
-        let [Effect::Preview { params, .. }] = &effects[..] else {
+        let [Effect::Preview { recipe, .. }] = &effects[..] else {
             panic!("{effects:?}")
         };
-        assert_eq!(params.temp, food.temp * 0.5);
+        assert_eq!(recipe.params.temp, food.temp * 0.5);
 
         // Saved on release
         fx.app.handle(Action::SetStrength {
@@ -2096,10 +2070,10 @@ mod tests {
             commit: false,
         });
         assert_eq!(on_disk(&fx).adjust, Params::default());
-        let [Effect::Preview { params, .. }] = &effects[..] else {
+        let [Effect::Preview { recipe, .. }] = &effects[..] else {
             panic!("{effects:?}")
         };
-        assert_eq!(params.exposure, 0.4);
+        assert_eq!(recipe.params.exposure, 0.4);
         fx.app.handle(Action::SetAdjust {
             params: adjust,
             commit: true,
@@ -2153,7 +2127,7 @@ mod tests {
         assert_eq!(fx.open().edit(0).capture, value);
         assert_eq!(fx.open().edit(1).capture, value);
         assert!(
-            matches!(&effects[..], [Effect::Preview { capture, .. }] if *capture == value),
+            matches!(&effects[..], [Effect::Preview { recipe, .. }] if recipe.capture == value),
             "{effects:?}"
         );
         // Out-of-range values are clamped into range.
@@ -2203,7 +2177,7 @@ mod tests {
             matches!(
                 &effects[..],
                 [Effect::Preview {
-                    frame: None,
+                    recipe: Recipe { frame: None, .. },
                     capture_view: Some(CaptureView::Overlay),
                     ..
                 }]
@@ -2215,7 +2189,7 @@ mod tests {
             matches!(
                 &effects[..],
                 [Effect::Preview {
-                    frame: Some(_),
+                    recipe: Recipe { frame: Some(_), .. },
                     capture_view: None,
                     ..
                 }]
@@ -2262,8 +2236,8 @@ mod tests {
         let [Effect::Export { photos, .. }] = &effects[..] else {
             panic!("{effects:?}")
         };
-        assert_eq!(photos[1].params.mono, 1.0);
-        assert!(photos[0].params.is_neutral() && photos[2].params.is_neutral());
+        assert_eq!(photos[1].recipe.params.mono, 1.0);
+        assert!(photos[0].recipe.params.is_neutral() && photos[2].recipe.params.is_neutral());
     }
 
     #[test]
@@ -2280,7 +2254,11 @@ mod tests {
         assert_eq!((stored.file.clone(), stored.strength), (lut.clone(), 1.0));
         let [
             Effect::Preview {
-                lut: Some((file, strength)),
+                recipe:
+                    Recipe {
+                        lut: Some((file, strength)),
+                        ..
+                    },
                 ..
             },
         ] = &effects[..]
@@ -2310,8 +2288,8 @@ mod tests {
         let [Effect::Export { photos, .. }] = &effects[..] else {
             panic!("{effects:?}")
         };
-        assert_eq!(photos[0].lut, Some((lut, 0.4)));
-        assert_eq!(photos[1].lut, None);
+        assert_eq!(photos[0].recipe.lut, Some((lut, 0.4)));
+        assert_eq!(photos[1].recipe.lut, None);
         fx.app.handle(Action::CancelExport);
     }
 
@@ -2409,35 +2387,27 @@ mod tests {
                 export::Photo {
                     input: src.join("a.ARW"),
                     output: out.join("사진/a.heic"),
-                    denoise: 0.0,
-                    params: Params::default(),
-                    lut: None,
-                    frame: None,
-                    masks: Vec::new(),
-                    skin: 0.0,
-                    capture: Capture::default(),
+                    recipe: Recipe {
+                        capture: Capture::default(),
+                        ..Recipe::new(Params::default())
+                    },
                 },
                 export::Photo {
                     input: src.join("c.ARW"),
                     output: out.join("사진/c.heic"),
-                    denoise: 0.0,
-                    params: Params::default(),
-                    lut: None,
-                    frame: None,
-                    masks: Vec::new(),
-                    skin: 0.0,
-                    capture: Capture::default(),
+                    recipe: Recipe {
+                        capture: Capture::default(),
+                        ..Recipe::new(Params::default())
+                    },
                 },
                 export::Photo {
                     input: src.join("sub/b.ARW"),
                     output: out.join("사진/sub/b.heic"),
-                    denoise: 0.5,
-                    params: Params::default(),
-                    lut: None,
-                    frame: None,
-                    masks: Vec::new(),
-                    skin: 0.0,
-                    capture: Capture::default(),
+                    recipe: Recipe {
+                        denoise: 0.5,
+                        capture: Capture::default(),
+                        ..Recipe::new(Params::default())
+                    },
                 },
             ]
         );
@@ -2653,10 +2623,10 @@ mod tests {
         let effects = fx.app.handle(Action::SetFrame(Some(frame)));
         assert_eq!(fx.open().edit(0).frame, Some(frame));
         assert_eq!(fx.open().edit(1).frame, None, "other photos unchanged");
-        let [Effect::Preview { frame: shown, .. }] = &effects[..] else {
+        let [Effect::Preview { recipe, .. }] = &effects[..] else {
             panic!("{effects:?}")
         };
-        assert_eq!(*shown, Some(frame));
+        assert_eq!(recipe.frame, Some(frame));
         assert_eq!(
             Project::load(&fx.open().path)
                 .unwrap()
@@ -2676,8 +2646,8 @@ mod tests {
         let [Effect::Export { photos, .. }] = &effects[..] else {
             panic!("{effects:?}")
         };
-        assert_eq!(photos[0].frame, Some(frame));
-        assert_eq!(photos[1].frame, None);
+        assert_eq!(photos[0].recipe.frame, Some(frame));
+        assert_eq!(photos[1].recipe.frame, None);
         fx.app.handle(Action::CancelExport);
 
         fx.app.handle(Action::SetFrame(None));
@@ -2738,16 +2708,13 @@ mod tests {
     fn mask_preview(effects: &[Effect]) -> (usize, Option<usize>, bool) {
         let [
             Effect::Preview {
-                masks,
-                overlay,
-                frame,
-                ..
+                recipe, overlay, ..
             },
         ] = effects
         else {
             panic!("{effects:?}")
         };
-        (masks.len(), *overlay, frame.is_some())
+        (recipe.masks.len(), *overlay, recipe.frame.is_some())
     }
 
     #[test]
@@ -2855,7 +2822,7 @@ mod tests {
         assert_eq!(
             photos
                 .iter()
-                .map(|photo| photo.masks.len())
+                .map(|photo| photo.recipe.masks.len())
                 .collect::<Vec<_>>(),
             [0, 1, 0]
         );
@@ -2917,10 +2884,10 @@ mod tests {
             value: 0.6,
             commit: true,
         });
-        let [Effect::Preview { skin, .. }] = &effects[..] else {
+        let [Effect::Preview { recipe, .. }] = &effects[..] else {
             panic!("{effects:?}")
         };
-        assert_eq!(*skin, 0.6);
+        assert_eq!(recipe.skin, 0.6);
         assert_eq!((fx.open().edit(0).skin, fx.open().edit(1).skin), (0.6, 0.0));
         assert_eq!(
             Project::load(&fx.open().path)
@@ -2937,7 +2904,7 @@ mod tests {
         let [Effect::Export { photos, .. }] = &effects[..] else {
             panic!("{effects:?}")
         };
-        assert_eq!((photos[0].skin, photos[1].skin), (0.6, 0.0));
+        assert_eq!((photos[0].recipe.skin, photos[1].recipe.skin), (0.6, 0.0));
         fx.app.handle(Action::CancelExport);
 
         // Out-of-range values are clamped to the ends. Resetting adjustments also clears skin

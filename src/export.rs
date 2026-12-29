@@ -101,23 +101,44 @@ pub const GB: f64 = (1u64 << 30) as f64;
 pub struct Photo {
     pub input: PathBuf,
     pub output: PathBuf,
+    pub recipe: Recipe,
+}
+
+/// Everything chosen for one photo, in the order it is applied. The preview and the export are
+/// both made from this, and a saved preview is good for as long as this stays the same.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recipe {
     /// Denoise strength (0..1). 0 turns it off.
     pub denoise: f32,
+    /// Capture sharpening (RAW stage).
+    pub capture: Capture,
     /// Adjustment values (preset × strength + manual adjustments).
     pub params: Params,
-    /// LUT file and strength applied last.
+    /// LUT file and strength, applied after the adjustments.
     pub lut: Option<(PathBuf, f32)>,
-    /// Frame to put around the photo.
-    pub frame: Option<Frame>,
     /// Local adjustment masks.
     pub masks: Vec<Mask>,
     /// Skin adjustment strength (0..1). 0 turns it off.
     pub skin: f32,
-    /// Capture sharpening (RAW stage).
-    pub capture: Capture,
+    /// Frame put around the photo at the very end.
+    pub frame: Option<Frame>,
 }
 
-impl Photo {
+impl Recipe {
+    /// Adjustment values only, with no denoising, capture sharpening, LUT, masks, skin adjustment
+    /// or frame.
+    pub fn new(params: Params) -> Self {
+        Self {
+            denoise: 0.0,
+            capture: Capture::off(),
+            params,
+            lut: None,
+            masks: Vec::new(),
+            skin: 0.0,
+            frame: None,
+        }
+    }
+
     /// Whether anything, such as masks or skin adjustment, needs one more image held while
     /// developing.
     fn needs_extra_memory(&self) -> bool {
@@ -159,44 +180,32 @@ pub struct Rendered {
     pub exif: Vec<u8>,
 }
 
-/// What to apply to one photo: adjustment values, LUT, masks, frame.
+/// A recipe with what it takes to carry it out (the loaded LUT, the models), and what the screen
+/// shows on top of the photo.
 #[derive(Clone, Copy)]
 pub struct Look<'a> {
-    /// Adjustment values (preset × strength + manual adjustments).
-    pub params: &'a Params,
-    /// LUT and strength applied after the adjustments.
-    pub lut: Option<(&'a Lut, f32)>,
-    /// Frame put around the photo at the very end.
-    pub frame: Option<&'a Frame>,
-    /// Local adjustment masks.
-    pub masks: &'a [Mask],
+    pub recipe: &'a Recipe,
+    /// The LUT that `recipe.lut` names, loaded.
+    pub lut: Option<&'a Lut>,
     /// Model that computes the areas masks select. Needed for photos with masks.
     pub segmenter: Option<&'a Mutex<Segmenter>>,
-    /// Tints red the area selected by the mask with this index (used to check the area on screen).
-    pub overlay: Option<usize>,
-    /// Skin adjustment strength (0..1). 0 turns it off.
-    pub skin: f32,
     /// Model that finds skin. Needed for photos with skin adjustment on.
     pub skin_finder: Option<&'a Mutex<SkinFinder>>,
-    /// Capture sharpening to apply when reading the RAW (used by `render`).
-    pub capture: Capture,
+    /// Tints red the area selected by the mask with this index (used to check the area on screen).
+    pub overlay: Option<usize>,
     /// Whether to show where capture sharpening applies (in the preview).
     pub capture_view: Option<CaptureView>,
 }
 
 impl<'a> Look<'a> {
-    /// Adjustment values only, with no LUT, masks, frame or capture sharpening.
-    pub fn new(params: &'a Params) -> Self {
+    /// The recipe alone: nothing loaded for it, nothing shown on top.
+    pub fn new(recipe: &'a Recipe) -> Self {
         Self {
-            params,
+            recipe,
             lut: None,
-            frame: None,
-            masks: &[],
             segmenter: None,
-            overlay: None,
-            skin: 0.0,
             skin_finder: None,
-            capture: Capture::off(),
+            overlay: None,
             capture_view: None,
         }
     }
@@ -205,7 +214,7 @@ impl<'a> Look<'a> {
 /// Areas computed by the models. Passed along when developing the photo.
 #[derive(Default)]
 pub struct Areas {
-    /// The area selected by each mask in `Look::masks`.
+    /// The area selected by each mask in `Recipe::masks`.
     pub masks: Vec<Low>,
     /// Where the skin is (when skin adjustment is on).
     pub skin: Option<Low>,
@@ -237,16 +246,23 @@ impl Loaded {
     // blended in over its area. Where masks overlap, later masks cover earlier ones. Simpler than
     // per-pixel adjustment values, at the cost of one extra develop per mask.
     pub fn develop(&self, cam: &crate::Image, look: Look, areas: &Areas) -> crate::Image {
+        let recipe = look.recipe;
+        debug_assert_eq!(
+            look.lut.is_some(),
+            recipe.lut.is_some(),
+            "the look must carry the LUT its recipe names, loaded",
+        );
+        let lut = look.lut.zip(recipe.lut.as_ref());
         let upright = |params: &Params| {
             let mut image = develop::develop(cam, self.wb, self.xyz_to_cam, params);
-            if let Some((lut, strength)) = look.lut {
-                lut.apply(&mut image, strength);
+            if let Some((lut, (_, strength))) = lut {
+                lut.apply(&mut image, *strength);
             }
             let (transpose, flip_h, flip_v) = self.flips;
             develop::orient(image, transpose, flip_h, flip_v)
         };
-        let mut image = upright(look.params);
-        for (index, (mask, area)) in look.masks.iter().zip(&areas.masks).enumerate() {
+        let mut image = upright(&recipe.params);
+        for (index, (mask, area)) in recipe.masks.iter().zip(&areas.masks).enumerate() {
             let shown = look.overlay == Some(index);
             if mask.adjust.is_neutral() && !shown {
                 continue;
@@ -255,7 +271,7 @@ impl Loaded {
             if !mask.adjust.is_neutral() {
                 mask::blend(
                     &mut image,
-                    &upright(&look.params.plus(&mask.adjust)),
+                    &upright(&recipe.params.plus(&mask.adjust)),
                     &alpha,
                 );
             }
@@ -263,9 +279,9 @@ impl Loaded {
                 mask::tint(&mut image, &alpha);
             }
         }
-        if let Some(area) = areas.skin.as_ref().filter(|_| look.skin > 0.0) {
+        if let Some(area) = areas.skin.as_ref().filter(|_| recipe.skin > 0.0) {
             let alpha = mask::upscale(area, &image, false);
-            skin::smooth(&mut image, &alpha, look.skin);
+            skin::smooth(&mut image, &alpha, recipe.skin);
         }
         if let Some(view) = look.capture_view
             && let Some(area) = self.capture_area(cam)
@@ -275,7 +291,7 @@ impl Loaded {
                 CaptureView::Map => image.planes = [area.clone(), area.clone(), area],
             }
         }
-        match look.frame {
+        match &recipe.frame {
             Some(frame) => crate::frame::apply(&image, frame, &self.shot),
             None => image,
         }
@@ -306,12 +322,13 @@ impl Loaded {
     /// Computes mask selections and skin with the models. No model is needed without masks or skin
     /// adjustment.
     pub fn areas(&self, look: Look) -> Result<Areas> {
+        let recipe = look.recipe;
         let mut areas = Areas::default();
-        if look.masks.is_empty() && look.skin <= 0.0 {
+        if recipe.masks.is_empty() && recipe.skin <= 0.0 {
             return Ok(areas);
         }
         let picture = self.model_picture();
-        if !look.masks.is_empty() {
+        if !recipe.masks.is_empty() {
             let Some(segmenter) = look.segmenter else {
                 return Err(mask::missing()
                     .unwrap_or_else(|| {
@@ -324,13 +341,13 @@ impl Loaded {
             };
             let mut segmenter = segmenter.lock().unwrap();
             let embedding = segmenter.embed(&picture)?;
-            for mask in look.masks {
+            for mask in &recipe.masks {
                 areas
                     .masks
                     .push(segmenter.select(&embedding, &mask.points)?);
             }
         }
-        if look.skin > 0.0 {
+        if recipe.skin > 0.0 {
             let Some(finder) = look.skin_finder else {
                 return Err(skin::missing()
                     .unwrap_or_else(|| {
@@ -350,7 +367,7 @@ impl Loaded {
     /// side at most 1024). Screen and export must use the same image to get the same areas.
     pub fn model_picture(&self) -> crate::preview::Pixels {
         let small = crate::preview::downscale(&self.cam, mask::INPUT);
-        let neutral = Params::default();
+        let neutral = Recipe::new(Params::default());
         let image = self.develop(
             small.as_ref().unwrap_or(&self.cam),
             Look::new(&neutral),
@@ -507,15 +524,21 @@ pub fn load(
     Ok(loaded)
 }
 
-/// Reads and develops one RAW. Preview and export use the same steps.
+/// Reads and develops one RAW. Preview and export use the same steps. `denoiser` is the model for
+/// recipes that denoise.
 pub fn render(
     input: &Path,
-    denoise: Option<(&Mutex<Denoiser>, f32)>,
+    denoiser: Option<&Mutex<Denoiser>>,
     look: Look,
     progress: &dyn Fn(f32),
 ) -> Result<Rendered> {
     let timing = Timing::start();
-    let loaded = load(input, denoise, &look.capture, progress)?;
+    let recipe = look.recipe;
+    if denoiser.is_none() && recipe.denoise > 0.0 {
+        return Err(no_denoiser().into());
+    }
+    let denoise = denoiser.map(|model| (model, recipe.denoise));
+    let loaded = load(input, denoise, &recipe.capture, progress)?;
     let areas = loaded.areas(look)?;
     let image = loaded.develop(&loaded.cam, look, &areas);
     timing.mark(t("현상", "develop"));
@@ -535,12 +558,12 @@ pub fn convert(
     output: &Path,
     quality: u8,
     encoder_threads: usize,
-    denoise: Option<(&Mutex<Denoiser>, f32)>,
+    denoiser: Option<&Mutex<Denoiser>>,
     look: Look,
     progress: &dyn Fn(f32),
 ) -> Result<Option<Text>> {
     let timing = Timing::start();
-    let Rendered { image, exif } = render(input, denoise, look, progress)?;
+    let Rendered { image, exif } = render(input, denoiser, look, progress)?;
     let (bytes, warning) = match Format::of(output) {
         Format::Heif => {
             let encoded = heif::encode(&image, quality, Some(&exif), encoder_threads)?;
@@ -631,6 +654,14 @@ impl Timing {
             );
         }
     }
+}
+
+/// What to say when a photo asks for denoising and no model was passed along.
+fn no_denoiser() -> Text {
+    text!(
+        "노이즈 제거 모델이 준비되지 않았습니다",
+        "The denoise model is not loaded",
+    )
 }
 
 /// Loads the denoise model. If the model file is missing, explains how to download it.
@@ -799,12 +830,8 @@ pub fn run(
     if photos.is_empty() {
         return Err(text!("변환할 사진이 없습니다", "No photos to convert").into());
     }
-    if denoiser.is_none() && photos.iter().any(|photo| photo.denoise > 0.0) {
-        return Err(text!(
-            "노이즈 제거 모델이 준비되지 않았습니다",
-            "The denoise model is not loaded",
-        )
-        .into());
+    if denoiser.is_none() && photos.iter().any(|photo| photo.recipe.denoise > 0.0) {
+        return Err(no_denoiser().into());
     }
     let tasks: Vec<job::Task> = photos
         .iter()
@@ -813,14 +840,14 @@ pub fn run(
             output: photo.output.clone(),
         })
         .collect();
-    let looks: HashMap<&Path, &Photo> = photos
+    let recipes: HashMap<&Path, &Recipe> = photos
         .iter()
-        .map(|photo| (photo.output.as_path(), photo))
+        .map(|photo| (photo.output.as_path(), &photo.recipe))
         .collect();
     // Each LUT file is read only once. One that fails to load fails only the photos that use it.
     let luts: HashMap<&Path, std::result::Result<Lut, Text>> = photos
         .iter()
-        .filter_map(|photo| photo.lut.as_ref())
+        .filter_map(|photo| photo.recipe.lut.as_ref())
         .map(|(file, _)| (file.as_path(), Lut::load(file).map_err(|e| Text::of(&e))))
         .collect();
 
@@ -837,8 +864,8 @@ pub fn run(
         raw::sensor_size(&tasks[0].input).map_or(24_000_000 * BYTES_PER_PIXEL, |size| {
             memory_needed(
                 size,
-                photos[0].frame.as_ref(),
-                photos[0].needs_extra_memory(),
+                photos[0].recipe.frame.as_ref(),
+                photos[0].recipe.needs_extra_memory(),
             )
         });
     let (workers, encoder_threads) = plan(cores(), settings.jobs, limit, per_photo, tasks.len());
@@ -857,11 +884,11 @@ pub fn run(
         overwrite: settings.overwrite,
         cancel,
         cost: &|task| {
-            let photo = looks[task.output.as_path()];
+            let recipe = recipes[task.output.as_path()];
             Ok(memory_needed(
                 raw::sensor_size(&task.input)?,
-                photo.frame.as_ref(),
-                photo.needs_extra_memory(),
+                recipe.frame.as_ref(),
+                recipe.needs_extra_memory(),
             ))
         },
         available: &|| {
@@ -870,13 +897,9 @@ pub fn run(
             system.available_memory()
         },
         work: &|task, progress| {
-            let photo = looks[task.output.as_path()];
-            let denoise = denoiser.map(|model| (model, photo.denoise));
-            let lut = match &photo.lut {
-                Some((file, strength)) => Some((
-                    luts[file.as_path()].as_ref().map_err(|e| e.clone())?,
-                    *strength,
-                )),
+            let recipe = recipes[task.output.as_path()];
+            let lut = match &recipe.lut {
+                Some((file, _)) => Some(luts[file.as_path()].as_ref().map_err(|e| e.clone())?),
                 None => None,
             };
             let warning = convert(
@@ -884,16 +907,12 @@ pub fn run(
                 &task.output,
                 settings.quality,
                 encoder_threads,
-                denoise,
+                denoiser,
                 Look {
                     lut,
-                    frame: photo.frame.as_ref(),
-                    masks: &photo.masks,
                     segmenter,
-                    skin: photo.skin,
                     skin_finder,
-                    capture: photo.capture,
-                    ..Look::new(&photo.params)
+                    ..Look::new(recipe)
                 },
                 progress,
             )?;
@@ -917,8 +936,8 @@ mod tests {
     use libheif_rs::HeifContext;
 
     /// Adjustment values only, with no LUT, masks or frame.
-    fn bare(params: &Params) -> Look<'_> {
-        Look::new(params)
+    fn bare(params: &Params) -> Recipe {
+        Recipe::new(*params)
     }
 
     /// Mean absolute Laplacian of the green plane, over the 64×64 tiles with the highest 15%
@@ -1067,7 +1086,8 @@ mod tests {
                     sharpen,
                     ..Params::default()
                 };
-                let image = loaded.develop(&loaded.cam, Look::new(&params), &Areas::default());
+                let image =
+                    loaded.develop(&loaded.cam, Look::new(&bare(&params)), &Areas::default());
                 let seconds = started.elapsed().as_secs_f32();
                 let crop = |image: &crate::Image, suffix: &str| {
                     let path = out.join(format!("{name}-{label}-{suffix}.raw"));
@@ -1095,11 +1115,11 @@ mod tests {
         let loaded = read(&path, None, &|_| {})
             .unwrap()
             .sharpened(&Capture::default());
-        let params = Params::default();
+        let recipe = bare(&Params::default());
         let develop = |view| {
             let look = Look {
                 capture_view: view,
-                ..Look::new(&params)
+                ..Look::new(&recipe)
             };
             loaded.develop(&loaded.cam, look, &Areas::default())
         };
@@ -1127,7 +1147,7 @@ mod tests {
         let small = crate::preview::downscale(&loaded.cam, 1200).unwrap();
         let look = Look {
             capture_view: Some(CaptureView::Map),
-            ..Look::new(&params)
+            ..Look::new(&recipe)
         };
         let small_map = loaded.develop(&small, look, &Areas::default());
         assert_eq!(small_map.width.max(small_map.height), 1200);
@@ -1188,7 +1208,7 @@ mod tests {
             55,
             8,
             None,
-            bare(&Params::default()),
+            Look::new(&bare(&Params::default())),
             &|_| {},
         )
         .unwrap();
@@ -1214,14 +1234,23 @@ mod tests {
         let output = dir.join("out.JPG");
 
         let params = Params::default();
-        let warning = convert(&sample, &output, 90, 4, None, bare(&params), &|_| {}).unwrap();
+        let warning = convert(
+            &sample,
+            &output,
+            90,
+            4,
+            None,
+            Look::new(&bare(&params)),
+            &|_| {},
+        )
+        .unwrap();
         assert!(warning.is_none());
 
         let file = std::io::BufReader::new(std::fs::File::open(&output).unwrap());
         let mut decoder = image::codecs::jpeg::JpegDecoder::new(file).unwrap();
         let (w, h) = decoder.dimensions();
         let loaded = load(&sample, None, &Capture::off(), &|_| {}).unwrap();
-        let upright = loaded.develop(&loaded.cam, bare(&params), &Areas::default());
+        let upright = loaded.develop(&loaded.cam, Look::new(&bare(&params)), &Areas::default());
         assert_eq!((w as usize, h as usize), (upright.width, upright.height));
         let exif = decoder.exif_metadata().unwrap().expect("has EXIF");
         assert!(
@@ -1281,7 +1310,7 @@ mod tests {
             55,
             8,
             None,
-            bare(&Params::default()),
+            Look::new(&bare(&Params::default())),
             &|_| {},
         )
         .unwrap();
@@ -1290,8 +1319,11 @@ mod tests {
             &denoised,
             55,
             8,
-            Some((&Mutex::new(model), 1.0)),
-            bare(&Params::default()),
+            Some(&Mutex::new(model)),
+            Look::new(&Recipe {
+                denoise: 1.0,
+                ..bare(&Params::default())
+            }),
             &|_| {},
         )
         .unwrap();
@@ -1310,6 +1342,20 @@ mod tests {
             std::fs::read(&denoised).unwrap()
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_photo_that_asks_for_denoising_fails_when_the_model_is_not_passed_along() {
+        let recipe = Recipe {
+            denoise: 0.5,
+            ..bare(&Params::default())
+        };
+        // Said before the photo is even read.
+        let Err(error) = render(Path::new("not read.ARW"), None, Look::new(&recipe), &|_| {})
+        else {
+            panic!("rendered without the model")
+        };
+        assert_eq!(error.to_string(), no_denoiser().to_string());
     }
 
     #[test]
@@ -1362,41 +1408,35 @@ mod tests {
         .unwrap();
         let loaded = load(&input, None, &Capture::off(), &|_| {}).unwrap();
         let small = crate::preview::downscale(&loaded.cam, 400).unwrap();
-        let plain = means(&loaded.develop(&small, bare(&Params::default()), &Areas::default()));
-
-        let same = means(&loaded.develop(
+        let plain = means(&loaded.develop(
             &small,
-            Look {
-                lut: Some((&identity, 1.0)),
-                ..bare(&Params::default())
-            },
+            Look::new(&bare(&Params::default())),
             &Areas::default(),
         ));
+
+        let with_lut = |lut: &Lut, strength: f32| {
+            let recipe = Recipe {
+                lut: Some((PathBuf::from("made here.cube"), strength)),
+                ..bare(&Params::default())
+            };
+            let look = Look {
+                lut: Some(lut),
+                ..Look::new(&recipe)
+            };
+            means(&loaded.develop(&small, look, &Areas::default()))
+        };
+        let same = with_lut(&identity, 1.0);
         assert!(
             (0..3).all(|c| (same[c] - plain[c]).abs() < 1e-3),
             "{same:?} vs {plain:?}"
         );
 
-        let full = means(&loaded.develop(
-            &small,
-            Look {
-                lut: Some((&no_red, 1.0)),
-                ..bare(&Params::default())
-            },
-            &Areas::default(),
-        ));
+        let full = with_lut(&no_red, 1.0);
         assert!(
             full[0] < 1e-4 && (full[1] - plain[1]).abs() < 1e-3,
             "{full:?}"
         );
-        let half = means(&loaded.develop(
-            &small,
-            Look {
-                lut: Some((&no_red, 0.5)),
-                ..bare(&Params::default())
-            },
-            &Areas::default(),
-        ));
+        let half = with_lut(&no_red, 0.5);
         assert!((half[0] - plain[0] / 2.0).abs() < 1e-3, "{half:?}");
     }
 
@@ -1410,24 +1450,15 @@ mod tests {
             Photo {
                 input: input.clone(),
                 output: dir.join("with-lut.heic"),
-                denoise: 0.0,
-                params: Params::default(),
-                lut: Some((missing, 1.0)),
-                frame: None,
-                masks: vec![],
-                skin: 0.0,
-                capture: Capture::off(),
+                recipe: Recipe {
+                    lut: Some((missing, 1.0)),
+                    ..Recipe::new(Params::default())
+                },
             },
             Photo {
                 input,
                 output: dir.join("plain.heic"),
-                denoise: 0.0,
-                params: Params::default(),
-                lut: None,
-                frame: None,
-                masks: vec![],
-                skin: 0.0,
-                capture: Capture::off(),
+                recipe: Recipe::new(Params::default()),
             },
         ];
         let (outcome, _) = run(
@@ -1457,17 +1488,17 @@ mod tests {
         let loaded = load(&input, None, &Capture::off(), &|_| {}).unwrap();
         let small = crate::preview::downscale(&loaded.cam, 400).unwrap();
         let params = Params::default();
-        let plain = loaded.develop(&small, bare(&params), &Areas::default());
+        let plain = loaded.develop(&small, Look::new(&bare(&params)), &Areas::default());
         let frame = Frame {
             layout: Layout::Band,
             dark: false,
         };
         let framed = loaded.develop(
             &small,
-            Look {
-                frame: Some(&frame),
+            Look::new(&Recipe {
+                frame: Some(frame),
                 ..bare(&params)
-            },
+            }),
             &Areas::default(),
         );
         // A portrait photo. The strip must be attached below after making it upright.
@@ -1507,11 +1538,11 @@ mod tests {
                 dark: true,
             },
         );
-        let look = Look {
-            frame: Some(&frame),
+        let recipe = Recipe {
+            frame: Some(frame),
             ..bare(&params)
         };
-        convert(&input, &output, 55, 8, None, look, &|_| {}).unwrap();
+        convert(&input, &output, 55, 8, None, Look::new(&recipe), &|_| {}).unwrap();
         let ((width, height), _) = stats(&output);
         std::fs::remove_dir_all(&dir).unwrap();
         // A strip 10% of the short side (404) below a 4032×6048 photo
@@ -1570,7 +1601,7 @@ mod tests {
         let loaded = load(&input, None, &Capture::off(), &|_| {}).unwrap();
         let small = crate::preview::downscale(&loaded.cam, 400).unwrap();
         let params = Params::default();
-        let plain = loaded.develop(&small, bare(&params), &Areas::default());
+        let plain = loaded.develop(&small, Look::new(&bare(&params)), &Areas::default());
         // Test with a darkening adjustment. When brightening, an already bright sky has no room to
         // get brighter.
         let darker = Mask {
@@ -1580,11 +1611,11 @@ mod tests {
             },
             ..Mask::default()
         };
-        let masks = [darker.clone()];
-        let look = Look {
-            masks: &masks,
+        let recipe = Recipe {
+            masks: vec![darker.clone()],
             ..bare(&params)
         };
+        let look = Look::new(&recipe);
         let masked = loaded.develop(
             &small,
             look,
@@ -1610,14 +1641,14 @@ mod tests {
         );
 
         // Inverted, the other side gets darker.
-        let masks = [Mask {
-            invert: true,
-            ..darker
-        }];
-        let look = Look {
-            masks: &masks,
+        let recipe = Recipe {
+            masks: vec![Mask {
+                invert: true,
+                ..darker
+            }],
             ..bare(&params)
         };
+        let look = Look::new(&recipe);
         let inverted = loaded.develop(
             &small,
             look,
@@ -1637,12 +1668,14 @@ mod tests {
         let loaded = load(&input, None, &Capture::off(), &|_| {}).unwrap();
         let small = crate::preview::downscale(&loaded.cam, 400).unwrap();
         let params = Params::default();
-        let plain = loaded.develop(&small, bare(&params), &Areas::default());
-        let masks = [Mask::default()];
-        let look = Look {
-            masks: &masks,
-            overlay: Some(0),
+        let plain = loaded.develop(&small, Look::new(&bare(&params)), &Areas::default());
+        let recipe = Recipe {
+            masks: vec![Mask::default()],
             ..bare(&params)
+        };
+        let look = Look {
+            overlay: Some(0),
+            ..Look::new(&recipe)
         };
         let shown = loaded.develop(
             &small,
@@ -1673,13 +1706,10 @@ mod tests {
         let photo = |name: &str, masks| Photo {
             input: input.clone(),
             output: dir.join(name),
-            denoise: 0.0,
-            params: Params::default(),
-            lut: None,
-            frame: None,
-            masks,
-            skin: 0.0,
-            capture: Capture::off(),
+            recipe: Recipe {
+                masks,
+                ..Recipe::new(Params::default())
+            },
         };
         let click = Point {
             x: 0.5,
@@ -1751,22 +1781,25 @@ mod tests {
                 ..Params::default()
             },
         }];
-        let look = Look {
-            masks: &masks,
-            segmenter: Some(&segmenter),
+        let recipe = Recipe {
+            masks: masks.to_vec(),
             ..bare(&params)
+        };
+        let look = Look {
+            segmenter: Some(&segmenter),
+            ..Look::new(&recipe)
         };
         let started = Instant::now();
         let areas = loaded.areas(look).unwrap();
         let selected = started.elapsed();
         assert_eq!(areas.masks.len(), 1);
         let (plain, masked) = (
-            loaded.develop(&small, bare(&params), &Areas::default()),
+            loaded.develop(&small, Look::new(&bare(&params)), &Areas::default()),
             loaded.develop(&small, look, &areas),
         );
         // How much longer a mask takes at full size (to gauge performance)
         let started = Instant::now();
-        loaded.develop(&loaded.cam, bare(&params), &Areas::default());
+        loaded.develop(&loaded.cam, Look::new(&bare(&params)), &Areas::default());
         let without = started.elapsed();
         let started = Instant::now();
         loaded.develop(&loaded.cam, look, &areas);
@@ -1794,11 +1827,12 @@ mod tests {
         let loaded = load(&input, None, &Capture::off(), &|_| {}).unwrap();
         let small = crate::preview::downscale(&loaded.cam, 400).unwrap();
         let params = Params::default();
-        let plain = loaded.develop(&small, bare(&params), &Areas::default());
-        let look = Look {
+        let plain = loaded.develop(&small, Look::new(&bare(&params)), &Areas::default());
+        let recipe = Recipe {
             skin: 1.0,
             ..bare(&params)
         };
+        let look = Look::new(&recipe);
         let areas = Areas {
             masks: vec![],
             skin: Some(left_half()),
@@ -1830,7 +1864,7 @@ mod tests {
             moved(0.7, 1.0)
         );
         // At strength 0, the area is unused even if present.
-        let untouched = loaded.develop(&small, bare(&params), &areas);
+        let untouched = loaded.develop(&small, Look::new(&bare(&params)), &areas);
         assert_eq!(untouched.planes, plain.planes);
     }
 
@@ -1845,18 +1879,20 @@ mod tests {
         let finder = Mutex::new(finder);
         let loaded = load(&input, None, &Capture::off(), &|_| {}).unwrap();
         let params = Params::default();
-        let off = Look {
+        let (off, on) = (
+            bare(&params),
+            Recipe {
+                skin: 0.5,
+                ..bare(&params)
+            },
+        );
+        let with_model = |recipe| Look {
             skin_finder: Some(&finder),
-            ..bare(&params)
+            ..Look::new(recipe)
         };
-        assert!(loaded.areas(off).unwrap().skin.is_none());
-        let on = Look { skin: 0.5, ..off };
-        assert!(loaded.areas(on).unwrap().skin.is_some());
+        assert!(loaded.areas(with_model(&off)).unwrap().skin.is_none());
+        assert!(loaded.areas(with_model(&on)).unwrap().skin.is_some());
         // Turned on without the model, it reports why.
-        let missing = Look {
-            skin: 0.5,
-            ..bare(&params)
-        };
-        assert!(loaded.areas(missing).is_err());
+        assert!(loaded.areas(Look::new(&on)).is_err());
     }
 }

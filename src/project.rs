@@ -6,10 +6,11 @@
 use crate::Result;
 use crate::capture::Capture;
 use crate::edit::Params;
-use crate::export::Format;
+use crate::export::{Format, Recipe};
 use crate::frame::Frame;
 use crate::lang::{t, text};
 use crate::mask::Mask;
+use crate::preset::{self, Preset};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -130,6 +131,34 @@ impl Default for Edit {
             masks: Vec::new(),
             skin: 0.0,
             capture: Capture::default(),
+        }
+    }
+}
+
+impl Edit {
+    /// What the edits come to when the photo is developed. The preset is looked up in `presets`
+    /// and worked into the adjustment values.
+    pub fn recipe(self, presets: &[Preset]) -> Recipe {
+        // Every field is named, so one added later cannot be left out here unnoticed.
+        let Self {
+            denoise,
+            preset,
+            strength,
+            adjust,
+            lut,
+            frame,
+            masks,
+            skin,
+            capture,
+        } = self;
+        Recipe {
+            denoise,
+            capture,
+            params: preset::resolve(presets, preset.as_deref(), strength, &adjust),
+            lut: lut.map(|lut| (lut.file, lut.strength)),
+            masks,
+            skin,
+            frame,
         }
     }
 }
@@ -343,6 +372,61 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_recipe_of_an_edit_has_every_setting_with_the_preset_worked_in() {
+        let presets = preset::builtin();
+        let food = presets.iter().find(|p| p.id == "food").unwrap().params;
+        let adjust = Params {
+            exposure: 0.3,
+            ..Params::default()
+        };
+        let frame = Frame {
+            layout: crate::frame::Layout::Band,
+            dark: true,
+        };
+        let capture = Capture {
+            iterations: 35,
+            ..Capture::default()
+        };
+        let masks = vec![Mask {
+            invert: true,
+            ..Mask::default()
+        }];
+        let edit = Edit {
+            denoise: 0.7,
+            preset: Some("food".into()),
+            strength: 0.5,
+            adjust,
+            lut: Some(LutRef {
+                file: "film.cube".into(),
+                strength: 0.4,
+            }),
+            frame: Some(frame),
+            masks: masks.clone(),
+            skin: 0.6,
+            capture,
+        };
+        assert_eq!(
+            edit.recipe(&presets),
+            Recipe {
+                denoise: 0.7,
+                capture,
+                params: food.scaled(0.5).plus(&adjust),
+                lut: Some(("film.cube".into(), 0.4)),
+                masks,
+                skin: 0.6,
+                frame: Some(frame),
+            }
+        );
+        // A preset that is not there (deleted, say) leaves the manual adjustments.
+        let orphan = Edit {
+            preset: Some("gone".into()),
+            adjust,
+            ..Edit::default()
+        };
+        assert_eq!(orphan.recipe(&presets).params, adjust);
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("amsil-project-{name}-{}", std::process::id()));

@@ -2987,24 +2987,9 @@ mod tests {
             extend: true,
         });
         let path = screen.app.borrow().open.as_ref().unwrap().photo_path(7);
-        let rendered = crate::export::render(
-            &path,
-            None,
-            crate::export::Look {
-                params: &crate::edit::Params::default(),
-                lut: None,
-                frame: None,
-                masks: &[],
-                segmenter: None,
-                overlay: None,
-                skin: 0.0,
-                skin_finder: None,
-                capture: crate::capture::Capture::off(),
-                capture_view: None,
-            },
-            &|_| {},
-        )
-        .unwrap();
+        let plain = crate::export::Recipe::new(crate::edit::Params::default());
+        let rendered =
+            crate::export::render(&path, None, crate::export::Look::new(&plain), &|_| {}).unwrap();
         let generation = screen
             .app
             .borrow()
@@ -3044,28 +3029,13 @@ mod tests {
             value: 1.2,
             commit: true,
         });
-        let params = {
+        let preset = {
             let app = screen.app.borrow();
-            app.open.as_ref().unwrap().params(7, &app.presets)
+            let recipe = app.open.as_ref().unwrap().recipe(7, &app.presets);
+            crate::export::Recipe::new(recipe.params)
         };
-        let looked = crate::export::render(
-            &path,
-            None,
-            crate::export::Look {
-                params: &params,
-                lut: None,
-                frame: None,
-                masks: &[],
-                segmenter: None,
-                overlay: None,
-                skin: 0.0,
-                skin_finder: None,
-                capture: crate::capture::Capture::off(),
-                capture_view: None,
-            },
-            &|_| {},
-        )
-        .unwrap();
+        let looked =
+            crate::export::render(&path, None, crate::export::Look::new(&preset), &|_| {}).unwrap();
         let generation = screen
             .app
             .borrow()
@@ -3135,21 +3105,16 @@ mod tests {
             commit: true,
         });
         let lut = crate::lut::Lut::load(&cube).unwrap();
-        let params = crate::edit::Params::default();
+        let filmed = crate::export::Recipe {
+            lut: Some((cube.clone(), 0.8)),
+            ..crate::export::Recipe::new(crate::edit::Params::default())
+        };
         let toned = crate::export::render(
             &path,
             None,
             crate::export::Look {
-                params: &params,
-                lut: Some((&lut, 0.8)),
-                frame: None,
-                masks: &[],
-                segmenter: None,
-                overlay: None,
-                skin: 0.0,
-                skin_finder: None,
-                capture: crate::capture::Capture::off(),
-                capture_view: None,
+                lut: Some(&lut),
+                ..crate::export::Look::new(&filmed)
             },
             &|_| {},
         )
@@ -3181,12 +3146,14 @@ mod tests {
             let masks = screen.app.borrow().open.as_ref().unwrap().edit(7).masks;
             let loaded =
                 crate::export::load(&path, None, &crate::capture::Capture::off(), &|_| {}).unwrap();
-            let params = crate::edit::Params::default();
+            let masked = crate::export::Recipe {
+                masks,
+                ..crate::export::Recipe::new(crate::edit::Params::default())
+            };
             let look = crate::export::Look {
-                masks: &masks,
                 segmenter: Some(&segmenter),
                 overlay: Some(0),
-                ..crate::export::Look::new(&params)
+                ..crate::export::Look::new(&masked)
             };
             let areas = loaded.areas(look).unwrap();
             let shown = loaded.develop(&loaded.cam, look, &areas);
@@ -4147,7 +4114,7 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         let read = crate::export::read(&source, None, &|_| {}).unwrap();
         let loaded = read.sharpened(&crate::capture::Capture::default());
-        let params = crate::edit::Params::default();
+        let plain = crate::export::Recipe::new(crate::edit::Params::default());
         for (name, view) in [
             ("capture-overlay", Some(CaptureView::Overlay)),
             ("capture-map", Some(CaptureView::Map)),
@@ -4190,7 +4157,7 @@ mod tests {
             }
             let look = crate::export::Look {
                 capture_view: view,
-                ..crate::export::Look::new(&params)
+                ..crate::export::Look::new(&plain)
             };
             let image = loaded.develop(&loaded.cam, look, &crate::export::Areas::default());
             let generation = screen
@@ -4281,18 +4248,15 @@ mod tests {
         let (path, params) = {
             let app = screen.app.borrow();
             let open = app.open.as_ref().unwrap();
-            (open.photo_path(0), open.params(0, &app.presets))
+            (open.photo_path(0), open.recipe(0, &app.presets).params)
         };
-        let rendered = crate::export::render(
-            &path,
-            None,
-            crate::export::Look {
-                capture: crate::capture::Capture::default(),
-                ..crate::export::Look::new(&params)
-            },
-            &|_| {},
-        )
-        .unwrap();
+        let sharpened = crate::export::Recipe {
+            capture: crate::capture::Capture::default(),
+            ..crate::export::Recipe::new(params)
+        };
+        let rendered =
+            crate::export::render(&path, None, crate::export::Look::new(&sharpened), &|_| {})
+                .unwrap();
         let generation = screen
             .app
             .borrow()

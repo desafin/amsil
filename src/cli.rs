@@ -2,7 +2,7 @@
 
 use crate::capture::Capture;
 use crate::edit::Params;
-use crate::export::{self, Format, Look, Photo, Report, Settings};
+use crate::export::{self, Format, Look, Photo, Recipe, Report, Settings};
 use crate::frame::{Frame, Layout};
 use crate::lang::{Text, t, text};
 use crate::{Result, job, preset};
@@ -348,6 +348,20 @@ fn params(args: &Args) -> Result<Params> {
     ))
 }
 
+/// What the command line asks for, for a photo that gets these adjustment values. There are no
+/// masks: those are drawn on screen.
+fn recipe_for(args: &Args, params: Params) -> Recipe {
+    Recipe {
+        denoise: args.denoise,
+        capture: args.capture,
+        params,
+        lut: args.lut.clone().map(|file| (file, args.lut_strength)),
+        masks: Vec::new(),
+        skin: args.skin,
+        frame: args.frame,
+    }
+}
+
 /// Loads the model only when denoising is on. Prints a warning if it falls back to the CPU.
 fn load_denoiser(needed: bool) -> Result<Option<Mutex<crate::gpu::Denoiser>>> {
     if !needed {
@@ -386,13 +400,7 @@ fn run_folder(
         .map(|(file, params)| Photo {
             input: args.input.join(file),
             output: job::output_path(&args.output, file, format.extension()),
-            denoise: args.denoise,
-            params,
-            lut: args.lut.clone().map(|file| (file, args.lut_strength)),
-            frame: args.frame,
-            masks: Vec::new(),
-            skin: args.skin,
-            capture: args.capture,
+            recipe: recipe_for(args, params),
         })
         .collect();
     let denoiser = load_denoiser(args.denoise > 0.0)?;
@@ -457,22 +465,20 @@ pub fn run(args: &Args) -> Result<()> {
             .into());
         }
         let denoiser = load_denoiser(args.denoise > 0.0)?;
-        let denoise = denoiser.as_ref().map(|model| (model, args.denoise));
         let lut = args.lut.as_deref().map(crate::lut::Lut::load).transpose()?;
         let skin_finder = load_skin_finder(args.skin > 0.0)?;
+        let params = params_for(args, std::slice::from_ref(&args.input))?[0];
+        let recipe = recipe_for(args, params);
         let warning = export::convert(
             &args.input,
             &args.output,
             args.quality.unwrap_or(format.default_quality()),
             export::cores(),
-            denoise,
+            denoiser.as_ref(),
             Look {
-                lut: lut.as_ref().map(|lut| (lut, args.lut_strength)),
-                frame: args.frame.as_ref(),
-                skin: args.skin,
+                lut: lut.as_ref(),
                 skin_finder: skin_finder.as_ref(),
-                capture: args.capture,
-                ..Look::new(&params_for(args, std::slice::from_ref(&args.input))?[0])
+                ..Look::new(&recipe)
             },
             &|_| {},
         )?;

@@ -367,7 +367,7 @@ mod tests {
     #[test]
     #[ignore = "needs the model and sample photos, and leaves image files"]
     fn render_skin() {
-        use crate::export::{Areas, Look};
+        use crate::export::{Areas, Look, Recipe};
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/ui");
         std::fs::create_dir_all(&out).unwrap();
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("DCIM/10161107");
@@ -380,14 +380,17 @@ mod tests {
                 &|_| {},
             )
             .unwrap();
-            let params = crate::edit::Params::default();
-            let look = Look {
+            let plain = Recipe::new(crate::edit::Params::default());
+            let smooth = Recipe {
                 skin: 1.0,
+                ..plain.clone()
+            };
+            let look = Look {
                 skin_finder: Some(&finder),
-                ..Look::new(&params)
+                ..Look::new(&smooth)
             };
             let areas = loaded.areas(look).unwrap();
-            let before = loaded.develop(&loaded.cam, Look::new(&params), &Areas::default());
+            let before = loaded.develop(&loaded.cam, Look::new(&plain), &Areas::default());
             let started = std::time::Instant::now();
             let after = loaded.develop(&loaded.cam, look, &areas);
             eprintln!(

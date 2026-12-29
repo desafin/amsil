@@ -446,14 +446,8 @@ impl Workers {
                 generation,
                 index,
                 path,
-                denoise,
-                params,
-                lut,
-                frame,
-                masks,
+                recipe,
                 overlay,
-                skin,
-                capture,
                 capture_view,
             } => {
                 self.latest_preview.store(generation, SeqCst);
@@ -476,29 +470,24 @@ impl Workers {
                             if overlay.is_some() || capture_view.is_some() {
                                 return None;
                             }
-                            let look = format!(
-                                "{denoise:?} {params:?} {lut:?} {frame:?} {masks:?} {skin:?} \
-                                 {capture:?}"
-                            );
+                            // The whole recipe, so a setting added later is part of it too.
+                            let look = format!("{recipe:?}");
                             let files: Vec<&Path> =
-                                lut.iter().map(|(file, _)| file.as_path()).collect();
+                                recipe.lut.iter().map(|(file, _)| file.as_path()).collect();
                             cache::key(dir, &path, &look, &files)
                         });
-                        let lut = match &lut {
-                            Some((file, strength)) => Some((workers.lut(file)?, *strength)),
+                        let lut = match &recipe.lut {
+                            Some((file, _)) => Some(workers.lut(file)?),
                             None => None,
                         };
                         let look = export::Look {
-                            lut: lut.as_ref().map(|(lut, strength)| (&**lut, *strength)),
-                            frame: frame.as_ref(),
-                            masks: &masks,
+                            lut: lut.as_deref(),
                             overlay,
-                            skin,
                             capture_view,
-                            ..export::Look::new(&params)
+                            ..export::Look::new(&recipe)
                         };
                         let (mut shown, mut decoded) = (false, None);
-                        if !workers.is_loaded(&path, denoise) {
+                        if !workers.is_loaded(&path, recipe.denoise) {
                             if let Some(saved) = key.as_ref().and_then(cache::load) {
                                 send(saved);
                             } else {
@@ -507,9 +496,13 @@ impl Workers {
                                     return Ok(());
                                 }
                                 // Masks and skin need the models and the full picture: left out.
-                                let rough = export::Look {
-                                    masks: &[],
+                                let plain = export::Recipe {
+                                    masks: Vec::new(),
                                     skin: 0.0,
+                                    ..recipe.clone()
+                                };
+                                let rough = export::Look {
+                                    recipe: &plain,
                                     overlay: None,
                                     capture_view: None,
                                     ..look
@@ -529,7 +522,8 @@ impl Workers {
                                 return Ok(());
                             }
                         }
-                        let Some((base, new)) = workers.base(&path, denoise, decoded, &stale)?
+                        let Some((base, new)) =
+                            workers.base(&path, recipe.denoise, decoded, &stale)?
                         else {
                             return Ok(());
                         };
@@ -544,11 +538,11 @@ impl Workers {
                         if stale() {
                             return Ok(());
                         }
-                        let base = workers.sharpened(&base, &capture);
+                        let base = workers.sharpened(&base, &recipe.capture);
                         if stale() {
                             return Ok(());
                         }
-                        let areas = workers.areas(&base, &masks, skin)?;
+                        let areas = workers.areas(&base, &recipe.masks, recipe.skin)?;
                         if stale() {
                             return Ok(());
                         }
@@ -629,10 +623,10 @@ impl Workers {
                     let result =
                         export::load(&path, None, &crate::capture::Capture::off(), &|_| {})
                             .map(|loaded| {
-                                let params = crate::edit::Params::default();
+                                let plain = export::Recipe::new(crate::edit::Params::default());
                                 let full = loaded.develop(
                                     &loaded.cam,
-                                    export::Look::new(&params),
+                                    export::Look::new(&plain),
                                     &export::Areas::default(),
                                 );
                                 preview::shrink(&full, workers.preview_side.load(SeqCst) as usize)
@@ -651,7 +645,7 @@ impl Workers {
                 self.cancel.store(false, SeqCst);
                 std::thread::spawn(move || {
                     let result = (|| {
-                        let needs_model = photos.iter().any(|photo| photo.denoise > 0.0);
+                        let needs_model = photos.iter().any(|photo| photo.recipe.denoise > 0.0);
                         let denoiser = if needs_model {
                             Some(workers.denoiser.get()?)
                         } else {
@@ -659,12 +653,13 @@ impl Workers {
                         };
                         // If the mask or skin model fails to load, only photos that use it fail,
                         // with that reason.
-                        let segmenter = if photos.iter().any(|photo| !photo.masks.is_empty()) {
+                        let segmenter = if photos.iter().any(|photo| !photo.recipe.masks.is_empty())
+                        {
                             workers.segmenter.get().ok()
                         } else {
                             None
                         };
-                        let skin_finder = if photos.iter().any(|photo| photo.skin > 0.0) {
+                        let skin_finder = if photos.iter().any(|photo| photo.recipe.skin > 0.0) {
                             workers.skin_finder.get().ok()
                         } else {
                             None
@@ -830,14 +825,8 @@ mod tests {
             generation: 7,
             index: 0,
             path: copy.clone(),
-            denoise: 0.0,
-            params: Default::default(),
-            lut: None,
-            frame: None,
-            masks: Vec::new(),
+            recipe: export::Recipe::new(Default::default()),
             overlay: None,
-            skin: 0.0,
-            capture: Capture::off(),
             capture_view: None,
         });
         // The quick small preview comes first, followed by one near full size.
@@ -885,14 +874,8 @@ mod tests {
             generation: 8,
             index: 0,
             path: copy.clone(),
-            denoise: 0.0,
-            params: mono,
-            lut: None,
-            frame: None,
-            masks: Vec::new(),
+            recipe: export::Recipe::new(mono),
             overlay: None,
-            skin: 0.0,
-            capture: Capture::off(),
             capture_view: None,
         });
         let seen = wait_for(&rx, |action| {
@@ -927,14 +910,11 @@ mod tests {
             generation: 9,
             index: 0,
             path: copy.clone(),
-            denoise: 0.0,
-            params: mono,
-            lut: None,
-            frame: None,
-            masks: Vec::new(),
+            recipe: export::Recipe {
+                capture: Capture::default(),
+                ..export::Recipe::new(mono)
+            },
             overlay: None,
-            skin: 0.0,
-            capture: Capture::default(),
             capture_view: None,
         });
         let seen = wait_for(
@@ -960,13 +940,10 @@ mod tests {
         let photos = vec![export::Photo {
             input: sample,
             output: output.clone(),
-            denoise: 0.0,
-            params: Default::default(),
-            lut: None,
-            frame: None,
-            masks: Vec::new(),
-            skin: 0.0,
-            capture: crate::capture::Capture::default(),
+            recipe: export::Recipe {
+                capture: crate::capture::Capture::default(),
+                ..export::Recipe::new(Default::default())
+            },
         }];
         workers.run(Effect::Export {
             photos,
@@ -997,28 +974,16 @@ mod tests {
             generation: 1,
             index: 0,
             path: sample.clone(),
-            denoise: 0.0,
-            params: Default::default(),
-            lut: None,
-            frame: None,
-            masks: Vec::new(),
+            recipe: export::Recipe::new(Default::default()),
             overlay: None,
-            skin: 0.0,
-            capture: Capture::off(),
             capture_view: None,
         });
         workers.run(Effect::Preview {
             generation: 2,
             index: 1,
             path: sample,
-            denoise: 0.0,
-            params: Default::default(),
-            lut: None,
-            frame: None,
-            masks: Vec::new(),
+            recipe: export::Recipe::new(Default::default()),
             overlay: None,
-            skin: 0.0,
-            capture: Capture::off(),
             capture_view: None,
         });
         let seen = wait_for(&rx, |action| {
@@ -1053,17 +1018,14 @@ mod tests {
                 generation,
                 index: 0,
                 path: photo.clone(),
-                denoise: 0.0,
-                params: Default::default(),
-                lut: None,
-                frame: None,
-                masks: vec![Mask {
-                    points: vec![tower],
-                    ..Mask::default()
-                }],
+                recipe: export::Recipe {
+                    masks: vec![Mask {
+                        points: vec![tower],
+                        ..Mask::default()
+                    }],
+                    ..export::Recipe::new(Default::default())
+                },
                 overlay,
-                skin: 0.0,
-                capture: Capture::off(),
                 capture_view: None,
             });
             // The full-size one: the first picture of a photo just opened is a rough one that
@@ -1126,14 +1088,8 @@ mod tests {
             generation: 1,
             index: 5,
             path: sample,
-            denoise: 0.0,
-            params: Default::default(),
-            lut: None,
-            frame: None,
-            masks: Vec::new(),
+            recipe: export::Recipe::new(Default::default()),
             overlay: None,
-            skin: 0.0,
-            capture: Capture::off(),
             capture_view: None,
         });
         let seen_preview = wait_for(
@@ -1238,14 +1194,8 @@ mod tests {
             generation,
             index: 0,
             path: path.to_owned(),
-            denoise: 0.0,
-            params,
-            lut: None,
-            frame: None,
-            masks: Vec::new(),
+            recipe: export::Recipe::new(params),
             overlay: None,
-            skin: 0.0,
-            capture: Capture::off(),
             capture_view: None,
         }
     }
@@ -1331,8 +1281,8 @@ mod tests {
             let workers = workers.with_preview_cache(Some(dir.clone()));
             let started = std::time::Instant::now();
             let mut effect = preview_of(&photo, 1, Default::default());
-            if let Effect::Preview { capture, .. } = &mut effect {
-                *capture = Capture::default();
+            if let Effect::Preview { recipe, .. } = &mut effect {
+                recipe.capture = Capture::default();
             }
             workers.run(effect);
             let mut times = Vec::new();
