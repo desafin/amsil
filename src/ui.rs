@@ -4179,9 +4179,9 @@ mod tests {
         }
     }
 
-    /// Makes the screen images for the READMEs: `assets/screenshots/workspace.jpg` for the Korean
-    /// README,
-    /// `workspace.en.jpg` for the English one.
+    /// Makes the screen images for the READMEs in `assets/screenshots`: `workspace.jpg` (the
+    /// workspace) and `compare.jpg` (the before/after comparison) for the Korean README,
+    /// `workspace.en.jpg` and `compare.en.jpg` for the English one.
     /// `cargo test -- --ignored render_readme_screenshot`
     ///
     /// The images go into a public repository. So only landscape, architecture and food photos with
@@ -4189,11 +4189,16 @@ mod tests {
     #[test]
     #[ignore = "needs sample photos, and rewrites image files in the repository"]
     fn render_readme_screenshot() {
-        render_readme_screenshot_in(Lang::Ko, "가을 여행", "workspace.jpg");
-        render_readme_screenshot_in(Lang::En, "Autumn trip", "workspace.en.jpg");
+        render_readme_screenshot_in(Lang::Ko, "가을 여행", "workspace.jpg", "compare.jpg");
+        render_readme_screenshot_in(
+            Lang::En,
+            "Autumn trip",
+            "workspace.en.jpg",
+            "compare.en.jpg",
+        );
     }
 
-    fn render_readme_screenshot_in(lang: Lang, album: &str, file_name: &str) {
+    fn render_readme_screenshot_in(lang: Lang, album: &str, workspace: &str, compare: &str) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let source = root.join("DCIM/10361110");
         let chosen = [
@@ -4207,7 +4212,7 @@ mod tests {
             "DSC04559.ARW", // hamburger
             "DSC04560.ARW", // french fries
         ];
-        let screen = Screen::new(&format!("readme-{file_name}"));
+        let screen = Screen::new(&format!("readme-{workspace}"));
         let handle = |action| {
             screen.app.borrow_mut().handle(action);
         };
@@ -4218,6 +4223,10 @@ mod tests {
         for name in chosen {
             crate::link_file(&source.join(name), &folder.join(name));
         }
+        // The camera JPEG of the previewed photo too, so the comparison offers it for the before
+        // pane as it does for a folder straight from the camera.
+        let jpeg = "DSC04545.JPG";
+        crate::link_file(&source.join(jpeg), &folder.join(jpeg));
         handle(Action::NewProject(
             screen.dir.join(format!("{album}.amsil")),
         ));
@@ -4278,21 +4287,43 @@ mod tests {
         // Draw the 1100×700 window at 1.5×, so the text stays crisp even when shown smaller.
         let scale = 1.5;
         let mut harness = screen.harness_scaled(egui::vec2(1100.0, 700.0), scale);
-        harness.run_steps(6);
-        let rendered = harness.render().unwrap();
-        // Crop the margin (8 points) the test environment leaves around it, and save as a small
-        // JPEG.
-        let margin = (8.0 * scale) as u32;
-        let (width, height) = (
-            rendered.width() - 2 * margin,
-            rendered.height() - 2 * margin,
-        );
-        let cropped =
-            image::imageops::crop_imm(&rendered, margin, margin, width, height).to_image();
-        let rgb = image::DynamicImage::ImageRgba8(cropped).into_rgb8();
-        let file = std::fs::File::create(out.join(file_name)).unwrap();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(file, 90)
-            .encode_image(&rgb)
-            .unwrap();
+        let save = |harness: &mut Harness<'_>, file_name: &str| {
+            harness.run_steps(6);
+            let window = harness.render().unwrap();
+            // Crop the margin (8 points) the test environment leaves around it, and save as a
+            // small JPEG.
+            let margin = (8.0 * scale) as u32;
+            let (width, height) = (window.width() - 2 * margin, window.height() - 2 * margin);
+            let cropped =
+                image::imageops::crop_imm(&window, margin, margin, width, height).to_image();
+            let rgb = image::DynamicImage::ImageRgba8(cropped).into_rgb8();
+            let file = std::fs::File::create(out.join(file_name)).unwrap();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(file, 90)
+                .encode_image(&rgb)
+                .unwrap();
+        };
+        save(&mut harness, workspace);
+
+        // The same photo with the comparison on: the RAW with no adjustments next to the preset.
+        handle(Action::SetCompare(true));
+        let plain = crate::export::Recipe::new(crate::edit::Params::default());
+        let before =
+            crate::export::render(&path, None, crate::export::Look::new(&plain), &|_| {}).unwrap();
+        let (generation, original) = {
+            let app = screen.app.borrow();
+            let open = app.open.as_ref().unwrap();
+            (open.preview_generation(), open.original_generation())
+        };
+        handle(Action::PreviewReady {
+            generation,
+            index: 0,
+            result: Ok(crate::preview::shrink(&rendered.image, 8192)),
+        });
+        handle(Action::OriginalReady {
+            generation: original,
+            index: 0,
+            result: Ok(crate::preview::shrink(&before.image, 8192)),
+        });
+        save(&mut harness, compare);
     }
 }

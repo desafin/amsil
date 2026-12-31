@@ -19,7 +19,7 @@ Shows where capture sharpening applies, as a [Red overlay] on the photo or as a 
 
 ## Comparing with the camera JPEG
 
-Judge sharpness at 100% zoom (double-click the preview to switch between fit-to-window and 100%). Turn on [Compare] above the preview and choose [Camera JPEG] for the left pane to see the camera's JPEG with the same name alongside. Zoom or pan one side and the other follows.
+Judge sharpness at 100% zoom (double-click the preview to switch between fit-to-window and 100%). Turn on [Compare] above the preview and choose [Camera JPEG] for the before pane to see the camera's JPEG with the same name alongside. Zoom or pan one side and the other follows. The rest of the comparison controls are in [Before and after](adjust.md#before-and-after).
 
 ## Noise reduction
 

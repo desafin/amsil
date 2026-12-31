@@ -55,7 +55,7 @@ cargo test --locked
 - 실제 RAW 파일이 필요한 테스트는 `DCIM/` 아래의 샘플 사진이 있을 때만, 모델이 필요한 테스트는 모델을 받아 두었을 때만 실행된다. 없으면 건너뛴다. 샘플 사진은 개인 사진이라 저장소에 없다.
 - 화면 테스트는 창을 띄우지 않고 돈다 (`egui_kittest`).
 - 눈으로 확인할 화면 그림은 `cargo test -- --ignored render`로 `target/ui/`에 만든다 (샘플 사진 필요).
-- README의 화면 그림(한국어 `assets/screenshots/workspace.jpg`, 영어 `workspace.en.jpg`)은 `cargo test -- --ignored render_readme_screenshot`으로 다시 만든다. 공개 저장소에 올라가는 그림이라, 쓸 사진(사람이 나오지 않는 것)의 목록이 그 테스트 안에 적혀 있다.
+- README의 화면 그림(`assets/screenshots`의 작업 화면 `workspace.jpg`와 비교 화면 `compare.jpg`, 영어는 `workspace.en.jpg`와 `compare.en.jpg`)은 `cargo test -- --ignored render_readme_screenshot`으로 다시 만든다. 공개 저장소에 올라가는 그림이라, 쓸 사진(사람이 나오지 않는 것)의 목록이 그 테스트 안에 적혀 있다.
 - 선예도 측정 도구는 `scripts/sharpness/`에 있다 (캡처 샤픈 조건, 카메라 JPEG의 처리, 샤픈 필터 맞추기, 인코더 설정, 디모자익 방식). 순서와 읽는 법은 그 폴더의 README. 샘플 사진, numpy, Pillow가 필요하다.
 - 캡처 샤픈의 화면(샤픈 영역 보기, 카메라 JPEG 비교)은 `cargo test -- --ignored render_capture_views`로 `target/ui/`에 그려 볼 수 있다.
 - 프로그램 아이콘의 원본은 `assets/icon/amsil.svg`다. 고친 뒤 `scripts/render-icon.sh`로 옆의 PNG(16~512px)를 다시 만든다 (Chrome과 Pillow 필요). 창 아이콘은 256px PNG를 쓰고, `scripts/install.sh`가 이 파일들을 프로그램 메뉴에 등록한다.

@@ -10,6 +10,20 @@ Edits apply to **all selected photos**. Masks are the exception: they apply only
 - Open **[Details]** to set exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance, clarity, sharpen, vignette and monochrome by hand. **[By colour]** has saturation and luminance for eight colours, from red to magenta.
 - **[Reset adjustments]** clears the preset, fine adjustments, LUT and skin retouch. Noise reduction, the frame, masks and capture sharpening stay.
 
+## Before and after
+
+Turn on **[Compare]** above the preview to see the photo before and after editing next to each other. Edits show up in the "After" pane right away, so you can see how much each change does while you make it.
+
+![The workspace with Compare on: the photo before editing in the left pane, after editing in the right pane](../../assets/screenshots/compare.en.jpg)
+
+- **Zoom and pan move together.** Zoom or pan one side and the other shows the same spot at the same zoom. To compare fine detail, double-click the preview to go to 100%.
+- **Split direction:** [Auto] splits side by side or top and bottom, whichever shows the photo larger. [Side by side] and [Top and bottom] set it by hand. The before pane is on the left or on top.
+- **What the before pane shows:**
+  - [Unedited RAW]: the RAW with no adjustments at all. Capture sharpening and noise reduction are left out too, so what those two do also shows here.
+  - [Camera JPEG]: the JPEG with the same name in the same folder (the one the camera saved alongside when shooting RAW+JPEG). Use it to compare colour and sharpness with what the camera made ([Comparing with the camera JPEG](sharpen-denoise.md#comparing-with-the-camera-jpeg)). It cannot be chosen for a photo that has no JPEG; the unedited RAW is shown instead.
+- You can move to other photos with Compare on. The split direction and the choice for the before pane are remembered, also the next time you start the program.
+- While comparing, the frame is left out of the preview (so both panes are the same size). It is still included on export.
+
 ## Preset suggestions
 
 When you import photos, each one is classified as food, portrait, landscape, night, architecture or other. Only when the confidence is 60% or more is the kind written next to the photo's name, and the matching preset button gets a ★. **[Apply recommended presets]** gives each selected photo its matching preset in one go. Architecture and other have no matching preset, so nothing is suggested for them. A suggestion is only a suggestion: after applying it you can still change or remove it.

@@ -7,7 +7,7 @@ Amsil imports folders of camera RAW photos, adjusts them in batches and exports 
 | Page | Contents |
 |---|---|
 | [Getting started](getting-started.md) | Running, first conversion, layout, controls, the Help window, shortcuts |
-| [Adjustments](adjust.md) | Presets and fine adjustments, preset suggestions and making presets, LUT, masks, skin retouch, frame |
+| [Adjustments](adjust.md) | Presets and fine adjustments, before and after, preset suggestions and making presets, LUT, masks, skin retouch, frame |
 | [Sharpening and noise](sharpen-denoise.md) | Capture sharpening, sharpened-area view, comparing with the camera JPEG, noise reduction |
 | [Export](export.md) | Output folder, export selected/all, format (HEIF/JPEG), quality and the 16 MB rule, output files |
 | [Files and the log](files.md) | Where files go, the log, good to know |

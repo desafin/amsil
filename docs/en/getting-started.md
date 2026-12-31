@@ -63,7 +63,7 @@ That's all. Use the other features when you need them. Edits are saved to the pr
 |---|---|
 | Top bar | Project name, [Import folder], [Screenshot], [Close project], AI backend (`GPU`) and [AI info], [Help], [Open log], light/dark mode, language |
 | Left | The imported photos. Next to each name is the kind of photo it is (landscape, food, and so on) |
-| Middle | Preview of the selected photo. Edits show up immediately. Turn on [Compare] above it to see the unedited photo alongside |
+| Middle | Preview of the selected photo. Edits show up immediately. Turn on [Compare] above it to see the unedited photo alongside ([Before and after](adjust.md#before-and-after)) |
 | Right | Presets, masks, skin retouch, frame, capture sharpening, noise reduction |
 | Bottom bar | Output folder, format (HEIF/JPEG), quality, [Export selected], [Export all] |
 | Very bottom | Notices, and during export the resource use, progress bar and time left |
@@ -75,7 +75,7 @@ When the window is narrow, the buttons in the top and bottom bars wrap onto the 
 | To | Do this |
 |---|---|
 | Select several photos | Hold Ctrl or Shift and click a photo to add it to the selection. Ctrl+A selects all |
-| See before and after side by side | [Compare] above the preview. Zoom or pan one side and the other follows. Choose the split with [Auto], [Side by side] or [Top and bottom], and what the left pane shows with [Unedited RAW] or [Camera JPEG] |
+| See before and after side by side | [Compare] above the preview. Zoom or pan one side and the other follows. Choose the split with [Auto], [Side by side] or [Top and bottom], and what the before pane shows with [Unedited RAW] or [Camera JPEG]. More in [Before and after](adjust.md#before-and-after) |
 | Save the window as an image | [Screenshot] or F12 (saved in a `screenshots` folder next to the project file) |
 | Change the language or light/dark mode | [한국어] [English] and [Light] [Dark] at the top |
 
